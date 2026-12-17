@@ -1,0 +1,7 @@
+# Build leftovers / editor temp files
+*.tmp
+*.swp
+.DS_Store
+
+# Local plugin runtime logs if checked out on a server
+*.log
