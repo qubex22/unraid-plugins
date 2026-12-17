@@ -11,6 +11,14 @@ GO_FILE="${HA_GO_FILE:-/boot/config/go}"
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+  hermes_ensure_storage || { log "ERROR: external persist storage unavailable; refusing to uninstall."; exit 1; }
+fi
+
 backup_config() {
   [ -d "$HOME_REAL" ] || return 0
   local stamp backup f d
@@ -64,13 +72,29 @@ log "Removing Hermes Agent..."
 backup_config
 stop_gateway
 bash "$PLUGIN_DIR/rc.hermes-agent" stop || true
-rm -rf "$PERSIST"
+if [ -L "$PERSIST" ]; then
+  persist_target="$(readlink -f "$PERSIST" 2>/dev/null || true)"
+  case "$persist_target" in
+    /mnt/?*/?*) ;;
+    *) log "ERROR: refusing to delete unexpected persist symlink target: $persist_target"; exit 1 ;;
+  esac
+  if mountpoint -q "$persist_target" 2>/dev/null; then
+    log "ERROR: persist target is a mountpoint: $persist_target"; exit 1
+  fi
+  if [ -d "$persist_target" ]; then
+    rm -rf -- "$persist_target" || log "WARNING: could not fully remove $persist_target"
+  fi
+  rm -f "$PERSIST"
+  rmdir "$(dirname "$persist_target")" 2>/dev/null || true
+else
+  rm -rf "$PERSIST"
+fi
 if [ -f "$GO_FILE" ]; then
   sed -i "\#${PLUGIN_DIR}/rc.hermes-agent start#d; /Hermes Agent - restore symlinks on boot/d" "$GO_FILE" 2>/dev/null \
     || log "WARNING: could not clean boot hook from $GO_FILE"
 fi
 rm -f "$PLUGIN_DIR/debug.log" "$PLUGIN_DIR/debug.log.old" "$PLUGIN_DIR/last_action.log" \
       "$PLUGIN_DIR/action.status" "$PLUGIN_DIR/action.lock" "$PLUGIN_DIR/action.runner" \
-      "$PLUGIN_DIR/action.pid" 2>/dev/null || true
+      "$PLUGIN_DIR/action.pid" "$PLUGIN_DIR/storage.conf" 2>/dev/null || true
 rm -rf "$PLUGIN_DIR/config-backups" 2>/dev/null || true
 log "Hermes Agent removed."

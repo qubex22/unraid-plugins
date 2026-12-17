@@ -22,6 +22,15 @@ INSTALLER_URL="${HA_INSTALLER_URL:-https://hermes-agent.nousresearch.com/install
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
+  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
+fi
+
 already_installed() {
   [ -f "$INSTALL_DIR/.hermes/bin/hermes" ] && return 0
   [ -x "$INSTALL_DIR/venv/bin/python" ] && [ -f "$INSTALL_DIR/hermes" ] && return 0
@@ -64,11 +73,13 @@ if already_installed; then
 fi
 
 # Free-space preflight: fresh install is multi-GB (runtime tools + repo + deps).
-avail_kb="$(df -Pk /boot 2>/dev/null | awk 'NR==2 {print $4}')"
+space_path="$PERSIST"
+[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
+avail_kb="$(df -Pk "$space_path" 2>/dev/null | awk 'NR==2 {print $4}')"
 if [ -n "$avail_kb" ]; then
-  log "Free space on /boot: $((avail_kb / 1024)) MiB"
+  log "Free space on persist filesystem ($space_path): $((avail_kb / 1024)) MiB"
   if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] && [ "$avail_kb" -lt $((8 * 1024 * 1024)) ]; then
-    die "Not enough free space on /boot (${avail_kb} KiB available; need about 8 GiB). Free space and retry."
+    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need about 8 GiB). Free space and retry."
   fi
 fi
 

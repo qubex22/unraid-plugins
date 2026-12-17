@@ -14,6 +14,15 @@ export PATH="$BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
+  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
+fi
+
 resolve_launcher() {
   local d
   for d in "$PERSIST/lib/hermes-agent" "$HOME_REAL/hermes-agent"; do
@@ -35,11 +44,13 @@ bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed"
 HERMES_BIN="$(resolve_launcher || true)"
 [ -n "$HERMES_BIN" ] || die "Hermes launcher not found; run install-hermes.sh first"
 
-avail_kb="$(df -Pk /boot 2>/dev/null | awk 'NR==2 {print $4}')"
+space_path="$PERSIST"
+[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
+avail_kb="$(df -Pk "$space_path" 2>/dev/null | awk 'NR==2 {print $4}')"
 if [ -n "$avail_kb" ]; then
-  log "Free space on /boot before update: $((avail_kb / 1024)) MiB"
+  log "Free space on persist filesystem ($space_path) before update: $((avail_kb / 1024)) MiB"
   if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] && [ "$avail_kb" -lt $((1536 * 1024)) ]; then
-    die "Not enough free space on /boot (${avail_kb} KiB available; need at least 1.5 GiB for an update). Free space and retry."
+    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need at least 1.5 GiB for an update). Free space and retry."
   fi
 fi
 

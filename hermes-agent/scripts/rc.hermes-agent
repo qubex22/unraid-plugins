@@ -27,6 +27,11 @@ LOCAL_BIN="${HA_LOCAL_BIN:-$ROOT_HOME/.local/bin}"
 PROFILE_D="${HA_PROFILE_D:-/etc/profile.d}"
 LOCK_FILE="${HA_LOCK_FILE:-/var/run/hermes-agent-rc.lock}"
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 
 detect_install_dir() {
@@ -74,6 +79,10 @@ EOF
 
 start() {
   local install_dir f
+  if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+    hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+    hermes_prepare_persist "$PERSIST" || { log "ERROR: persist link target unavailable; not restoring links."; return 1; }
+  fi
   install_dir="$(detect_install_dir 2>/dev/null || true)"
   if [ -z "$install_dir" ] && [ ! -d "$HOME_REAL" ]; then
     log "Not installed. Open Settings -> Utilities -> Hermes Agent and click Install."

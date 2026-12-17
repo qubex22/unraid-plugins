@@ -10,7 +10,7 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.20.0';
+$version = $argv[1] ?? '0.20.1';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
@@ -35,6 +35,7 @@ function rrmdir($dir) {
 
 $scripts = [
     'rc'        => 'rc.hermes-agent',
+    'storage'   => 'hermes-storage.sh',
     'install'   => 'install-hermes.sh',
     'update'    => 'update-hermes.sh',
     'uninstall' => 'uninstall-hermes.sh',
@@ -64,6 +65,12 @@ $template = <<<'PLG'
 
 <CHANGES>
 ###&version;
+- Add: optional external persist storage (e.g. an SSD pool under /mnt): make
+  persist a symlink and add storage.conf (filesystem UUID + mountpoint).
+  Scripts wait for/mount that filesystem before use, check free space on the
+  persist filesystem, and uninstall resolves a symlink safely to delete the
+  real target instead of only the link.
+###0.20.0
 - Rework install/persistence for current Hermes Agent v1.x layout: the official
   installer runs with --hermes-home/--dir directly onto /boot (canonical
   persist/lib/hermes-agent checkout); both legacy and new layouts are detected.
@@ -114,6 +121,13 @@ $template = <<<'PLG'
 </INLINE>
 </FILE>
 
+<!-- Optional external persist storage mount helper -->
+<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644">
+<INLINE>
+@@STORAGE@@
+</INLINE>
+</FILE>
+
 <!-- One-time install script (official installer directly onto /boot) -->
 <FILE Name="&plgPATH;/install-hermes.sh" Mode="0755">
 <INLINE>
@@ -156,6 +170,7 @@ PLG;
 $repl = [
     '@@VERSION@@'   => $version,
     '@@RC@@'        => trim($escaped['rc'], "\n"),
+    '@@STORAGE@@'   => trim($escaped['storage'], "\n"),
     '@@INSTALL@@'   => trim($escaped['install'], "\n"),
     '@@UPDATE@@'    => trim($escaped['update'], "\n"),
     '@@UNINSTALL@@' => trim($escaped['uninstall'], "\n"),

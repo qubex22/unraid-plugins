@@ -13,9 +13,10 @@ default layout (`persist/hermes-home/hermes-agent`).
 
 - **Unraid 6.10.0** or newer
 - Internet access (installer downloads from `hermes-agent.nousresearch.com`)
-- **~8 GiB free on `/boot`** for a fresh install; the persisted install is
-  multi-GB (checkouts, managed Python/node tools, state). **Updates need at
-  least 1.5 GiB free.** Check with `df -h /boot` before installing/updating.
+- **~8 GiB free on `/boot`** (or on an external persist filesystem, see below)
+  for a fresh install; the persisted install is multi-GB (checkouts, managed
+  Python/node tools, state). **Updates need at least 1.5 GiB free.** Check with
+  `df -h /boot` before installing/updating.
 
 ## Install
 
@@ -72,6 +73,29 @@ At boot, `rc.hermes-agent start` (hooked from `/boot/config/go`) links
 `~/.local/bin` wrappers and a `/etc/profile.d` PATH snippet). It only replaces
 symlinks and refuses to delete real files/directories.
 
+## Optional external persist storage
+
+To keep `/boot` small, make `persist` a symlink to a directory on an SSD pool
+and add `/boot/config/plugins/hermes-agent/storage.conf`:
+
+```sh
+ln -s /mnt/ssd/hermes-agent/persist /boot/config/plugins/hermes-agent/persist
+cat > /boot/config/plugins/hermes-agent/storage.conf <<'EOF'
+HA_STORAGE_UUID="<filesystem UUID from: blkid -s UUID -o value /dev/sdX>"
+HA_STORAGE_MOUNTPOINT="/mnt/ssd"
+HA_STORAGE_FSTYPE="btrfs"
+HA_STORAGE_MOUNT_OPTIONS="noatime"
+HA_STORAGE_WAIT_SECONDS="30"
+EOF
+```
+
+On boot, plugin scripts wait for `HA_STORAGE_MOUNTPOINT` (normally mounted by
+Unraid array start), fall back to `mount UUID=...` if needed, and fail closed if
+the storage is unavailable. Free-space checks run on the persist filesystem, and
+uninstall resolves the symlink and deletes the real target safely. Hermes data
+then depends on that pool being mounted; scripts refuse to touch a broken link
+or root-filesystem fallback.
+
 ## Gateway and profiles
 
 `hermes-home` contains `profiles/` and the gateway state (`gateway.pid`,
@@ -126,8 +150,9 @@ Sources live in this directory:
 
 ```
 hermes-agent/
-  scripts/     rc.hermes-agent, install-hermes.sh, update-hermes.sh,
-               uninstall-hermes.sh, post-install.sh, remove-hook.sh
+  scripts/     rc.hermes-agent, hermes-storage.sh, install-hermes.sh,
+               update-hermes.sh, uninstall-hermes.sh, post-install.sh,
+               remove-hook.sh
   webgui/      HermesAgent.page, action.php, _helpers.php
   build.php    generates hermes-agent.plg + webgui .txz/.md5 (scripts embedded
                XML-escaped); also removes stale versioned packages
@@ -135,14 +160,14 @@ hermes-agent/
   hermes-agent.plg / hermes-agent-<ver>-x86_64-1.{txz,md5}   (generated)
 ```
 
-Build after editing (version defaults to 0.20.0 or pass it):
+Build after editing (version defaults to 0.20.1 or pass it):
 
 ```bash
 cd hermes-agent
-php build.php 0.20.0
+php build.php 0.20.1
 xmllint --noout hermes-agent.plg
 # md5 file is the bare digest; verify with:
-[ "$(md5sum hermes-agent-0.20.0-x86_64-1.txz | awk '{print $1}')" = "$(cat hermes-agent-0.20.0-x86_64-1.md5)" ] && echo OK
+[ "$(md5sum hermes-agent-0.20.1-x86_64-1.txz | awk '{print $1}')" = "$(cat hermes-agent-0.20.1-x86_64-1.md5)" ] && echo OK
 ```
 
 ## License

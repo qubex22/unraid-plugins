@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.20.0">
+<!ENTITY version   "0.20.1">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -15,6 +15,12 @@
 
 <CHANGES>
 ###&version;
+- Add: optional external persist storage (e.g. an SSD pool under /mnt): make
+  persist a symlink and add storage.conf (filesystem UUID + mountpoint).
+  Scripts wait for/mount that filesystem before use, check free space on the
+  persist filesystem, and uninstall resolves a symlink safely to delete the
+  real target instead of only the link.
+###0.20.0
 - Rework install/persistence for current Hermes Agent v1.x layout: the official
   installer runs with --hermes-home/--dir directly onto /boot (canonical
   persist/lib/hermes-agent checkout); both legacy and new layouts are detected.
@@ -90,6 +96,11 @@ LOCAL_BIN="${HA_LOCAL_BIN:-$ROOT_HOME/.local/bin}"
 PROFILE_D="${HA_PROFILE_D:-/etc/profile.d}"
 LOCK_FILE="${HA_LOCK_FILE:-/var/run/hermes-agent-rc.lock}"
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 
 detect_install_dir() {
@@ -137,6 +148,10 @@ EOF
 
 start() {
   local install_dir f
+  if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+    hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+    hermes_prepare_persist "$PERSIST" || { log "ERROR: persist link target unavailable; not restoring links."; return 1; }
+  fi
   install_dir="$(detect_install_dir 2&gt;/dev/null || true)"
   if [ -z "$install_dir" ] &amp;&amp; [ ! -d "$HOME_REAL" ]; then
     log "Not installed. Open Settings -&gt; Utilities -&gt; Hermes Agent and click Install."
@@ -231,6 +246,99 @@ exit $?
 </INLINE>
 </FILE>
 
+<!-- Optional external persist storage mount helper -->
+<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644">
+<INLINE>
+#!/bin/bash
+# hermes-storage.sh — optional external persist storage helper for the plugin.
+# Sourced by rc/install/update/uninstall (not executed on its own).
+#
+# Host config (not part of the plugin package):
+#   /boot/config/plugins/hermes-agent/storage.conf
+#     HA_STORAGE_UUID="&lt;filesystem UUID&gt;"
+#     HA_STORAGE_MOUNTPOINT="/mnt/ssd"
+#     HA_STORAGE_FSTYPE="btrfs"
+#     HA_STORAGE_MOUNT_OPTIONS="noatime"
+#     HA_STORAGE_WAIT_SECONDS="30"
+#
+# The mountpoint is normally an Unraid pool mounted during array start: wait
+# for it first, then fall back to mounting the filesystem by UUID.
+
+hermes_storage_conf() {
+  echo "${HA_STORAGE_CONF:-/boot/config/plugins/hermes-agent/storage.conf}"
+}
+
+hermes_ensure_storage() {
+  local conf mp uuid fstype opts wait i
+  conf="$(hermes_storage_conf)"
+  [ -f "$conf" ] || return 0
+  # shellcheck disable=SC1090
+  . "$conf"
+  mp="${HA_STORAGE_MOUNTPOINT:-}"
+  uuid="${HA_STORAGE_UUID:-}"
+  fstype="${HA_STORAGE_FSTYPE:-auto}"
+  opts="${HA_STORAGE_MOUNT_OPTIONS:-noatime}"
+  wait="${HA_STORAGE_WAIT_SECONDS:-30}"
+  case "$wait" in ''|*[!0-9]*) wait=30 ;; esac
+  [ -n "$mp" ] || return 0
+  case "$mp" in
+    /mnt/?*) ;;
+    *) echo "[hermes-agent] ERROR: HA_STORAGE_MOUNTPOINT must be under /mnt: $mp" &gt;&amp;2; return 1 ;;
+  esac
+  if mountpoint -q "$mp" 2&gt;/dev/null; then return 0; fi
+  if [ -z "$uuid" ]; then
+    echo "[hermes-agent] ERROR: HA_STORAGE_UUID missing for $mp" &gt;&amp;2
+    return 1
+  fi
+  for ((i = 0; i &lt; wait; i++)); do
+    mountpoint -q "$mp" 2&gt;/dev/null &amp;&amp; return 0
+    sleep 1
+  done
+  if mountpoint -q "$mp" 2&gt;/dev/null; then return 0; fi
+  mkdir -p "$mp" 2&gt;/dev/null || true
+  if mount -t "$fstype" -o "$opts" "UUID=$uuid" "$mp" 2&gt;/dev/null; then
+    echo "[hermes-agent] Mounted external persist storage $mp (UUID=$uuid)" &gt;&amp;2
+    return 0
+  fi
+  echo "[hermes-agent] ERROR: external persist storage not mounted at $mp (UUID=$uuid)" &gt;&amp;2
+  return 1
+}
+
+# Refuse to operate on a persist symlink unless its storage is really mounted;
+# create the target directory on that mounted filesystem if needed.
+hermes_prepare_persist() {
+  local persist="$1" target conf mp dir
+  [ -L "$persist" ] || return 0
+  target="$(readlink "$persist" 2&gt;/dev/null || true)"
+  case "$target" in
+    /*) ;;
+    *) echo "[hermes-agent] ERROR: persist symlink is not absolute: $persist -&gt; $target" &gt;&amp;2; return 1 ;;
+  esac
+  conf="$(hermes_storage_conf)"
+  mp=""
+  if [ -f "$conf" ]; then
+    # shellcheck disable=SC1090
+    mp="$(. "$conf"; printf '%s' "${HA_STORAGE_MOUNTPOINT:-}")"
+  fi
+  if [ -n "$mp" ]; then
+    if ! mountpoint -q "$mp" 2&gt;/dev/null; then
+      echo "[hermes-agent] ERROR: storage mountpoint $mp is not mounted; refusing to use $persist" &gt;&amp;2
+      return 1
+    fi
+  else
+    dir="$target"
+    while [ ! -d "$dir" ] &amp;&amp; [ "$dir" != "/" ]; do dir="$(dirname "$dir")"; done
+    if [ "$(stat -c %d "$dir" 2&gt;/dev/null || echo 0)" = "$(stat -c %d / 2&gt;/dev/null || echo 1)" ]; then
+      echo "[hermes-agent] ERROR: $target is on the root filesystem; external storage not mounted?" &gt;&amp;2
+      return 1
+    fi
+  fi
+  mkdir -p "$target" || { echo "[hermes-agent] ERROR: cannot create $target" &gt;&amp;2; return 1; }
+  return 0
+}
+</INLINE>
+</FILE>
+
 <!-- One-time install script (official installer directly onto /boot) -->
 <FILE Name="&plgPATH;/install-hermes.sh" Mode="0755">
 <INLINE>
@@ -257,6 +365,15 @@ INSTALLER_URL="${HA_INSTALLER_URL:-https://hermes-agent.nousresearch.com/install
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
+
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
+  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
+fi
 
 already_installed() {
   [ -f "$INSTALL_DIR/.hermes/bin/hermes" ] &amp;&amp; return 0
@@ -300,11 +417,13 @@ if already_installed; then
 fi
 
 # Free-space preflight: fresh install is multi-GB (runtime tools + repo + deps).
-avail_kb="$(df -Pk /boot 2&gt;/dev/null | awk 'NR==2 {print $4}')"
+space_path="$PERSIST"
+[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
+avail_kb="$(df -Pk "$space_path" 2&gt;/dev/null | awk 'NR==2 {print $4}')"
 if [ -n "$avail_kb" ]; then
-  log "Free space on /boot: $((avail_kb / 1024)) MiB"
+  log "Free space on persist filesystem ($space_path): $((avail_kb / 1024)) MiB"
   if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] &amp;&amp; [ "$avail_kb" -lt $((8 * 1024 * 1024)) ]; then
-    die "Not enough free space on /boot (${avail_kb} KiB available; need about 8 GiB). Free space and retry."
+    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need about 8 GiB). Free space and retry."
   fi
 fi
 
@@ -355,6 +474,15 @@ export PATH="$BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
+  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
+fi
+
 resolve_launcher() {
   local d
   for d in "$PERSIST/lib/hermes-agent" "$HOME_REAL/hermes-agent"; do
@@ -376,11 +504,13 @@ bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed"
 HERMES_BIN="$(resolve_launcher || true)"
 [ -n "$HERMES_BIN" ] || die "Hermes launcher not found; run install-hermes.sh first"
 
-avail_kb="$(df -Pk /boot 2&gt;/dev/null | awk 'NR==2 {print $4}')"
+space_path="$PERSIST"
+[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
+avail_kb="$(df -Pk "$space_path" 2&gt;/dev/null | awk 'NR==2 {print $4}')"
 if [ -n "$avail_kb" ]; then
-  log "Free space on /boot before update: $((avail_kb / 1024)) MiB"
+  log "Free space on persist filesystem ($space_path) before update: $((avail_kb / 1024)) MiB"
   if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] &amp;&amp; [ "$avail_kb" -lt $((1536 * 1024)) ]; then
-    die "Not enough free space on /boot (${avail_kb} KiB available; need at least 1.5 GiB for an update). Free space and retry."
+    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need at least 1.5 GiB for an update). Free space and retry."
   fi
 fi
 
@@ -429,6 +559,14 @@ BACKUP_DIR="${HA_BACKUP_DIR:-/boot/config}"
 GO_FILE="${HA_GO_FILE:-/boot/config/go}"
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
+
+if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$PLUGIN_DIR/hermes-storage.sh"
+fi
+if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+  hermes_ensure_storage || { log "ERROR: external persist storage unavailable; refusing to uninstall."; exit 1; }
+fi
 
 backup_config() {
   [ -d "$HOME_REAL" ] || return 0
@@ -483,14 +621,30 @@ log "Removing Hermes Agent..."
 backup_config
 stop_gateway
 bash "$PLUGIN_DIR/rc.hermes-agent" stop || true
-rm -rf "$PERSIST"
+if [ -L "$PERSIST" ]; then
+  persist_target="$(readlink -f "$PERSIST" 2&gt;/dev/null || true)"
+  case "$persist_target" in
+    /mnt/?*/?*) ;;
+    *) log "ERROR: refusing to delete unexpected persist symlink target: $persist_target"; exit 1 ;;
+  esac
+  if mountpoint -q "$persist_target" 2&gt;/dev/null; then
+    log "ERROR: persist target is a mountpoint: $persist_target"; exit 1
+  fi
+  if [ -d "$persist_target" ]; then
+    rm -rf -- "$persist_target" || log "WARNING: could not fully remove $persist_target"
+  fi
+  rm -f "$PERSIST"
+  rmdir "$(dirname "$persist_target")" 2&gt;/dev/null || true
+else
+  rm -rf "$PERSIST"
+fi
 if [ -f "$GO_FILE" ]; then
   sed -i "\#${PLUGIN_DIR}/rc.hermes-agent start#d; /Hermes Agent - restore symlinks on boot/d" "$GO_FILE" 2&gt;/dev/null \
     || log "WARNING: could not clean boot hook from $GO_FILE"
 fi
 rm -f "$PLUGIN_DIR/debug.log" "$PLUGIN_DIR/debug.log.old" "$PLUGIN_DIR/last_action.log" \
       "$PLUGIN_DIR/action.status" "$PLUGIN_DIR/action.lock" "$PLUGIN_DIR/action.runner" \
-      "$PLUGIN_DIR/action.pid" 2&gt;/dev/null || true
+      "$PLUGIN_DIR/action.pid" "$PLUGIN_DIR/storage.conf" 2&gt;/dev/null || true
 rm -rf "$PLUGIN_DIR/config-backups" 2&gt;/dev/null || true
 log "Hermes Agent removed."
 </INLINE>
@@ -508,8 +662,8 @@ log "Hermes Agent removed."
 set -u
 
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-TXZ="$PLUGIN_DIR/hermes-agent-0.20.0-x86_64-1.txz"
-MD5="$PLUGIN_DIR/hermes-agent-0.20.0-x86_64-1.md5"
+TXZ="$PLUGIN_DIR/hermes-agent-0.20.1-x86_64-1.txz"
+MD5="$PLUGIN_DIR/hermes-agent-0.20.1-x86_64-1.md5"
 
 if [ ! -f "$TXZ" ] || [ ! -f "$MD5" ]; then
   echo "ERROR: package or checksum missing ($TXZ / $MD5) - aborting"
@@ -574,7 +728,7 @@ PLUGIN_DIR="/boot/config/plugins/hermes-agent"
 if [ -f "$PLUGIN_DIR/uninstall-hermes.sh" ]; then
   bash "$PLUGIN_DIR/uninstall-hermes.sh"
 fi
-removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.0-x86_64-1.txz" 2&gt;/dev/null || true
+removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.1-x86_64-1.txz" 2&gt;/dev/null || true
 rm -rf "/usr/local/emhttp/plugins/hermes-agent"
 rm -f /boot/config/plugins/hermes-agent/hermes-agent-*.txz \
       /boot/config/plugins/hermes-agent/hermes-agent-*.md5
