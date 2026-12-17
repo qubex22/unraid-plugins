@@ -10,7 +10,7 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.20.2';
+$version = $argv[1] ?? '0.20.3';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
@@ -65,6 +65,10 @@ $template = <<<'PLG'
 
 <CHANGES>
 ###&version;
+- Fix: WebGUI gateway status under Hermes Agent v1.x: read gateway_state.json
+  (with legacy gateway.pid fallback) so a live gateway shows Running instead of
+  Stopped when Hermes no longer writes gateway.pid.
+###0.20.2
 - Fix: Unraid rc.local re-runs plugin POST-INSTALL before /boot/config/go
   (array/emhttpd start). POST-INSTALL now calls `rc.hermes-agent start
   --if-storage-ready`, which skips quietly while external persist storage is

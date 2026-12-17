@@ -261,15 +261,32 @@ function ha_count_profiles($homeReal) {
 }
 
 function ha_gateway_status($homeReal) {
+    // Hermes v1.x records the live gateway in gateway_state.json; older releases
+    // wrote gateway.pid instead. Prefer the state file, then fall back.
+    $stateFile = "$homeReal/gateway_state.json";
+    if (is_file($stateFile)) {
+        $j = json_decode((string)@file_get_contents($stateFile), true);
+        if (is_array($j)) {
+            $pid = isset($j["pid"]) ? (int)$j["pid"] : 0;
+            $state = strtolower((string)($j["gateway_state"] ?? ""));
+            if ($pid > 0 && $state !== "stopped" && $state !== "startup_failed") {
+                $cmd = @file_get_contents("/proc/$pid/cmdline");
+                if ($cmd !== false && strpos($cmd, "hermes") !== false) {
+                    return ["running" => true, "pid" => $pid];
+                }
+            }
+            if ($pid > 0) return ["running" => false, "pid" => $pid];
+        }
+    }
     $pidFile = "$homeReal/gateway.pid";
-    if (!is_file($pidFile)) return ['running' => false, 'pid' => null];
+    if (!is_file($pidFile)) return ["running" => false, "pid" => null];
     $j = json_decode((string)@file_get_contents($pidFile), true);
-    $pid = is_array($j) && isset($j['pid']) ? (int)$j['pid'] : 0;
-    if ($pid <= 0) return ['running' => false, 'pid' => null];
+    $pid = is_array($j) && isset($j["pid"]) ? (int)$j["pid"] : 0;
+    if ($pid <= 0) return ["running" => false, "pid" => null];
     $cmd = @file_get_contents("/proc/$pid/cmdline");
-    if ($cmd === false) return ['running' => false, 'pid' => $pid];
-    $alive = (strpos($cmd, 'hermes') !== false);
-    return ['running' => $alive, 'pid' => $pid];
+    if ($cmd === false) return ["running" => false, "pid" => $pid];
+    $alive = (strpos($cmd, "hermes") !== false);
+    return ["running" => $alive, "pid" => $pid];
 }
 
 function ha_format_bytes($bytes) {

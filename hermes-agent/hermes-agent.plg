@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.20.2">
+<!ENTITY version   "0.20.3">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -15,6 +15,10 @@
 
 <CHANGES>
 ###&version;
+- Fix: WebGUI gateway status under Hermes Agent v1.x: read gateway_state.json
+  (with legacy gateway.pid fallback) so a live gateway shows Running instead of
+  Stopped when Hermes no longer writes gateway.pid.
+###0.20.2
 - Fix: Unraid rc.local re-runs plugin POST-INSTALL before /boot/config/go
   (array/emhttpd start). POST-INSTALL now calls `rc.hermes-agent start
   --if-storage-ready`, which skips quietly while external persist storage is
@@ -684,8 +688,8 @@ log "Hermes Agent removed."
 set -u
 
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-TXZ="$PLUGIN_DIR/hermes-agent-0.20.2-x86_64-1.txz"
-MD5="$PLUGIN_DIR/hermes-agent-0.20.2-x86_64-1.md5"
+TXZ="$PLUGIN_DIR/hermes-agent-0.20.3-x86_64-1.txz"
+MD5="$PLUGIN_DIR/hermes-agent-0.20.3-x86_64-1.md5"
 
 if [ ! -f "$TXZ" ] || [ ! -f "$MD5" ]; then
   echo "ERROR: package or checksum missing ($TXZ / $MD5) - aborting"
@@ -750,7 +754,7 @@ PLUGIN_DIR="/boot/config/plugins/hermes-agent"
 if [ -f "$PLUGIN_DIR/uninstall-hermes.sh" ]; then
   bash "$PLUGIN_DIR/uninstall-hermes.sh"
 fi
-removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.2-x86_64-1.txz" 2&gt;/dev/null || true
+removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.3-x86_64-1.txz" 2&gt;/dev/null || true
 rm -rf "/usr/local/emhttp/plugins/hermes-agent"
 rm -f /boot/config/plugins/hermes-agent/hermes-agent-*.txz \
       /boot/config/plugins/hermes-agent/hermes-agent-*.md5
