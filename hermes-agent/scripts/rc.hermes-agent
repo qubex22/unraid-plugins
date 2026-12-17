@@ -78,9 +78,16 @@ EOF
 }
 
 start() {
-  local install_dir f
-  if declare -F hermes_ensure_storage >/dev/null 2>&1; then
-    hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+  local install_dir f mode="${1:-}"
+  if [ -L "$PERSIST" ] && declare -F hermes_ensure_storage >/dev/null 2>&1; then
+    if [ "$mode" = "--if-storage-ready" ]; then
+      if ! hermes_storage_ready; then
+        log "External persist storage not mounted yet; skipping link restore."
+        return 0
+      fi
+    else
+      hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+    fi
     hermes_prepare_persist "$PERSIST" || { log "ERROR: persist link target unavailable; not restoring links."; return 1; }
   fi
   install_dir="$(detect_install_dir 2>/dev/null || true)"
@@ -165,7 +172,7 @@ main() {
   fi
   local rc=0
   case "${1:-}" in
-    start) start || rc=$? ;;
+    start) start "${2:-}" || rc=$? ;;
     stop)  stop  || rc=$? ;;
     *) echo "Usage: $0 {start|stop}" >&2; return 2 ;;
   esac

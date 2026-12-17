@@ -22,11 +22,11 @@ INSTALLER_URL="${HA_INSTALLER_URL:-https://hermes-agent.nousresearch.com/install
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
-if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+if [ -L "$PERSIST" ] && [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
   . "$PLUGIN_DIR/hermes-storage.sh"
 fi
-if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+if [ -L "$PERSIST" ] && declare -F hermes_ensure_storage >/dev/null 2>&1; then
   hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
   hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
 fi

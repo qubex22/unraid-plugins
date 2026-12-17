@@ -17,6 +17,15 @@ hermes_storage_conf() {
   echo "${HA_STORAGE_CONF:-/boot/config/plugins/hermes-agent/storage.conf}"
 }
 
+hermes_storage_ready() {
+  local conf mp
+  conf="$(hermes_storage_conf)"
+  [ -f "$conf" ] || return 0
+  # shellcheck disable=SC1090
+  mp="$(. "$conf"; printf '%s' "${HA_STORAGE_MOUNTPOINT:-}")"
+  [ -z "$mp" ] || mountpoint -q "$mp" 2>/dev/null
+}
+
 hermes_ensure_storage() {
   local conf mp uuid fstype opts wait i
   conf="$(hermes_storage_conf)"

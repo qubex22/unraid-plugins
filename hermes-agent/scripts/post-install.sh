@@ -37,7 +37,7 @@ done
 chmod 755 /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
 chmod 644 /usr/local/emhttp/plugins/hermes-agent/* 2>/dev/null || true
 
-bash "$PLUGIN_DIR/rc.hermes-agent" start || echo "hermes-agent: rc.hermes-agent start reported an error"
+bash "$PLUGIN_DIR/rc.hermes-agent" start --if-storage-ready || echo "hermes-agent: rc.hermes-agent start reported an error"
 
 # Register with the Plugins tab (ShowPlugins.php checks symlinks in /var/log/plugins).
 ln -sfn "/boot/config/plugins/hermes-agent.plg" "/var/log/plugins/hermes-agent.plg"

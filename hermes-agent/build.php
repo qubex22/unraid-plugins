@@ -10,7 +10,7 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.20.1';
+$version = $argv[1] ?? '0.20.2';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
@@ -65,6 +65,12 @@ $template = <<<'PLG'
 
 <CHANGES>
 ###&version;
+- Fix: Unraid rc.local re-runs plugin POST-INSTALL before /boot/config/go
+  (array/emhttpd start). POST-INSTALL now calls `rc.hermes-agent start
+  --if-storage-ready`, which skips quietly while external persist storage is
+  not mounted yet, and storage checks only apply when persist is a symlink.
+  Avoids waiting on/mounting the pool before the array is started.
+###0.20.1
 - Add: optional external persist storage (e.g. an SSD pool under /mnt): make
   persist a symlink and add storage.conf (filesystem UUID + mountpoint).
   Scripts wait for/mount that filesystem before use, check free space on the

@@ -11,11 +11,11 @@ GO_FILE="${HA_GO_FILE:-/boot/config/go}"
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2>/dev/null || true; }
 
-if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+if [ -L "$PERSIST" ] && [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
   . "$PLUGIN_DIR/hermes-storage.sh"
 fi
-if declare -F hermes_ensure_storage >/dev/null 2>&1; then
+if [ -L "$PERSIST" ] && declare -F hermes_ensure_storage >/dev/null 2>&1; then
   hermes_ensure_storage || { log "ERROR: external persist storage unavailable; refusing to uninstall."; exit 1; }
 fi
 

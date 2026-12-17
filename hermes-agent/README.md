@@ -160,14 +160,14 @@ hermes-agent/
   hermes-agent.plg / hermes-agent-<ver>-x86_64-1.{txz,md5}   (generated)
 ```
 
-Build after editing (version defaults to 0.20.1 or pass it):
+Build after editing (version defaults to 0.20.2 or pass it):
 
 ```bash
 cd hermes-agent
-php build.php 0.20.1
+php build.php 0.20.2
 xmllint --noout hermes-agent.plg
 # md5 file is the bare digest; verify with:
-[ "$(md5sum hermes-agent-0.20.1-x86_64-1.txz | awk '{print $1}')" = "$(cat hermes-agent-0.20.1-x86_64-1.md5)" ] && echo OK
+[ "$(md5sum hermes-agent-0.20.2-x86_64-1.txz | awk '{print $1}')" = "$(cat hermes-agent-0.20.2-x86_64-1.md5)" ] && echo OK
 ```
 
 ## License

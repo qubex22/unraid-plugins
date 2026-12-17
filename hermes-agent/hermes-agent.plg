@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.20.1">
+<!ENTITY version   "0.20.2">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -15,6 +15,12 @@
 
 <CHANGES>
 ###&version;
+- Fix: Unraid rc.local re-runs plugin POST-INSTALL before /boot/config/go
+  (array/emhttpd start). POST-INSTALL now calls `rc.hermes-agent start
+  --if-storage-ready`, which skips quietly while external persist storage is
+  not mounted yet, and storage checks only apply when persist is a symlink.
+  Avoids waiting on/mounting the pool before the array is started.
+###0.20.1
 - Add: optional external persist storage (e.g. an SSD pool under /mnt): make
   persist a symlink and add storage.conf (filesystem UUID + mountpoint).
   Scripts wait for/mount that filesystem before use, check free space on the
@@ -147,9 +153,16 @@ EOF
 }
 
 start() {
-  local install_dir f
-  if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
-    hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+  local install_dir f mode="${1:-}"
+  if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+    if [ "$mode" = "--if-storage-ready" ]; then
+      if ! hermes_storage_ready; then
+        log "External persist storage not mounted yet; skipping link restore."
+        return 0
+      fi
+    else
+      hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+    fi
     hermes_prepare_persist "$PERSIST" || { log "ERROR: persist link target unavailable; not restoring links."; return 1; }
   fi
   install_dir="$(detect_install_dir 2&gt;/dev/null || true)"
@@ -234,7 +247,7 @@ main() {
   fi
   local rc=0
   case "${1:-}" in
-    start) start || rc=$? ;;
+    start) start "${2:-}" || rc=$? ;;
     stop)  stop  || rc=$? ;;
     *) echo "Usage: $0 {start|stop}" &gt;&amp;2; return 2 ;;
   esac
@@ -266,6 +279,15 @@ exit $?
 
 hermes_storage_conf() {
   echo "${HA_STORAGE_CONF:-/boot/config/plugins/hermes-agent/storage.conf}"
+}
+
+hermes_storage_ready() {
+  local conf mp
+  conf="$(hermes_storage_conf)"
+  [ -f "$conf" ] || return 0
+  # shellcheck disable=SC1090
+  mp="$(. "$conf"; printf '%s' "${HA_STORAGE_MOUNTPOINT:-}")"
+  [ -z "$mp" ] || mountpoint -q "$mp" 2&gt;/dev/null
 }
 
 hermes_ensure_storage() {
@@ -366,11 +388,11 @@ INSTALLER_URL="${HA_INSTALLER_URL:-https://hermes-agent.nousresearch.com/install
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
-if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
   . "$PLUGIN_DIR/hermes-storage.sh"
 fi
-if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
   hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
   hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
 fi
@@ -474,11 +496,11 @@ export PATH="$BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 die() { log "ERROR: $*"; exit 1; }
 
-if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
   . "$PLUGIN_DIR/hermes-storage.sh"
 fi
-if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
   hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
   hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
 fi
@@ -560,11 +582,11 @@ GO_FILE="${HA_GO_FILE:-/boot/config/go}"
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 
-if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
+if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
   . "$PLUGIN_DIR/hermes-storage.sh"
 fi
-if declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
+if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
   hermes_ensure_storage || { log "ERROR: external persist storage unavailable; refusing to uninstall."; exit 1; }
 fi
 
@@ -662,8 +684,8 @@ log "Hermes Agent removed."
 set -u
 
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-TXZ="$PLUGIN_DIR/hermes-agent-0.20.1-x86_64-1.txz"
-MD5="$PLUGIN_DIR/hermes-agent-0.20.1-x86_64-1.md5"
+TXZ="$PLUGIN_DIR/hermes-agent-0.20.2-x86_64-1.txz"
+MD5="$PLUGIN_DIR/hermes-agent-0.20.2-x86_64-1.md5"
 
 if [ ! -f "$TXZ" ] || [ ! -f "$MD5" ]; then
   echo "ERROR: package or checksum missing ($TXZ / $MD5) - aborting"
@@ -693,7 +715,7 @@ done
 chmod 755 /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
 chmod 644 /usr/local/emhttp/plugins/hermes-agent/* 2&gt;/dev/null || true
 
-bash "$PLUGIN_DIR/rc.hermes-agent" start || echo "hermes-agent: rc.hermes-agent start reported an error"
+bash "$PLUGIN_DIR/rc.hermes-agent" start --if-storage-ready || echo "hermes-agent: rc.hermes-agent start reported an error"
 
 # Register with the Plugins tab (ShowPlugins.php checks symlinks in /var/log/plugins).
 ln -sfn "/boot/config/plugins/hermes-agent.plg" "/var/log/plugins/hermes-agent.plg"
@@ -728,7 +750,7 @@ PLUGIN_DIR="/boot/config/plugins/hermes-agent"
 if [ -f "$PLUGIN_DIR/uninstall-hermes.sh" ]; then
   bash "$PLUGIN_DIR/uninstall-hermes.sh"
 fi
-removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.1-x86_64-1.txz" 2&gt;/dev/null || true
+removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.2-x86_64-1.txz" 2&gt;/dev/null || true
 rm -rf "/usr/local/emhttp/plugins/hermes-agent"
 rm -f /boot/config/plugins/hermes-agent/hermes-agent-*.txz \
       /boot/config/plugins/hermes-agent/hermes-agent-*.md5
