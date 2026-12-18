@@ -1,11 +1,17 @@
 #!/bin/bash
-# REMOVE hook: uninstall persistent install (with small config backup) and WebGUI files.
+# REMOVE: drop the shim (links, boot-hook remnants, legacy files). Hermes itself and its
+# data in persist are deliberately left untouched; delete the persist directory yourself
+# to remove the installation.
+set -u
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-if [ -f "$PLUGIN_DIR/uninstall-hermes.sh" ]; then
-  bash "$PLUGIN_DIR/uninstall-hermes.sh"
+
+bash "$PLUGIN_DIR/rc.hermes-agent" stop 2>/dev/null || true
+if [ -f /boot/config/go ]; then
+  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2>/dev/null || true
 fi
-removepkg "/boot/config/plugins/hermes-agent/hermes-agent-@@VERSION@@-x86_64-1.txz" 2>/dev/null || true
-rm -rf "/usr/local/emhttp/plugins/hermes-agent"
-rm -f /boot/config/plugins/hermes-agent/hermes-agent-*.txz \
-      /boot/config/plugins/hermes-agent/hermes-agent-*.md5
-echo "hermes-agent: removed."
+rm -rf /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
+rm -f /etc/profile.d/hermes-agent.sh 2>/dev/null || true
+[ -L /usr/local/lib/hermes-agent ] && rm -f /usr/local/lib/hermes-agent
+[ -L /usr/local/share/uv ] && rm -f /usr/local/share/uv
+[ -L /usr/local/bin/hermes-agent ] && rm -f /usr/local/bin/hermes-agent
+echo "hermes-agent: plugin removed. Hermes and its data remain in $PLUGIN_DIR/persist (delete that directory to remove Hermes too)."

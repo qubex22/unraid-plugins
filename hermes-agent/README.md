@@ -1,176 +1,146 @@
-# Hermes Agent plugin for Unraid
+# Hermes Agent plugin for Unraid — persistence shim
 
-Persistent [Hermes Agent](https://hermes-agent.nousresearch.com) (Nous Research's
-open-source AI agent) for Unraid.
+Minimal Unraid plugin for a **native** [Hermes Agent](https://hermes-agent.nousresearch.com)
+install. It does one thing: after Unraid wipes its ramdisk at boot, it recreates the two
+symlinks that make a Hermes install persisted on `/boot`/a pool usable again.
 
-The plugin runs the official Hermes installer with persistent paths directly on
-`/boot` (the USB flash), so the checkout, runtime tools, config, sessions,
-skills, profiles and gateway state survive reboots. It recognizes both the
-plugin's canonical layout (`persist/lib/hermes-agent`) and upstream v1.x's
-default layout (`persist/hermes-home/hermes-agent`).
+It deliberately does **not** install, update, configure or start Hermes, ships **no WebGUI
+page**, no PHP, no packages, and does not edit `/boot/config/go`. Hermes is installed and
+updated with its own tools (`install.sh`, `hermes update`); a Hermes update never requires
+a plugin update.
 
-## Requirements
+## What it does at boot
 
-- **Unraid 6.10.0** or newer
-- Internet access (installer downloads from `hermes-agent.nousresearch.com`)
-- **~8 GiB free on `/boot`** (or on an external persist filesystem, see below)
-  for a fresh install; the persisted install is multi-GB (checkouts, managed
-  Python/node tools, state). **Updates need at least 1.5 GiB free.** Check with
-  `df -h /boot` before installing/updating.
+Unraid's `/etc/rc.d/rc.local` runs `plugin install` on every `.plg` in `/boot/config/plugins`
+at each boot → this plugin's POST-INSTALL runs. It cleans payload left by older plugin
+versions, then calls `rc.hermes-agent start --background-if-needed`:
 
-## Install
+```
+/root/.hermes               -> <persist>/hermes-home                 (HERMES_HOME)
+/usr/local/bin/hermes       -> <install>/.hermes/bin/hermes
+/usr/local/bin/hermes-acp   -> <install>/.hermes/bin/hermes-acp      (if present)
+```
 
-1. In the Unraid WebGUI: **Plugins → Install Plugin** → paste:
+If `persist` is a symlink to a pool (e.g. `/mnt/ssd/...`) the pool is normally not mounted
+yet when POST-INSTALL runs; a single background waiter (up to 30 min, flock-guarded) waits
+for it and then links. With storage already mounted the links are made immediately.
+
+`rc.hermes-agent` never deletes a real file or directory, keeps an existing Hermes wrapper
+script (upstream installers may replace symlinks with wrappers), and only removes symlinks
+it owns on `stop`. It does not manage the gateway; start it with `hermes gateway ensure`
+or your own boot/cron hook.
+
+## Where Hermes lives
+
+Default layout (`persist` = `/boot/config/plugins/hermes-agent/persist`, or the target of
+its symlink for external storage):
+
+```
+persist/hermes-home/              HERMES_HOME: config.yaml, .env, memory, skills, profiles,
+                                  state.db, logs, tools/ (managed Python/node runtimes)
+persist/lib/hermes-agent/         git checkout + .hermes/bin/{hermes,hermes-acp}   (this host)
+persist/hermes-home/hermes-agent/ upstream default install dir (also discovered)
+```
+
+Install-dir discovery at boot: `hermes-home/hermes-agent`, `lib/hermes-agent`, then a
+bounded `find` under `persist` for `*/.hermes/bin/hermes`. That is what makes the shim
+survive Hermes layout changes without plugin edits.
+
+## Install (one time)
+
+1. Unraid WebGUI → **Plugins → Install Plugin** →
 
    ```
    https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg
    ```
 
-2. Open **Settings → Utilities → Hermes Agent** and click **Install Hermes Agent**
-   (the official installer runs in the background with live progress; it takes
-   several minutes). The plugin intentionally does not launch this multi-GB
-   installer automatically at boot. The installer skips the Chromium browser and
-   computer-use runtimes (headless server install) to save `/boot` space.
-3. When it finishes, run `hermes` in a terminal or SSH session.
+   (Nothing happens until Hermes exists; the plugin is just the shim. Existing installs
+   from plugin ≤ 0.20.3 keep working — their old payload is cleaned automatically.)
 
-## WebGUI
+2. Install Hermes natively (Unraid root, persist mounted; needs ~8 GiB on the persist
+   filesystem, it is multi-GB):
 
-**Settings → Utilities → Hermes Agent** provides:
+   ```bash
+   curl -fsSL https://hermes-agent.nousresearch.com/install.sh -o /tmp/hermes-install.sh
+   bash /tmp/hermes-install.sh --non-interactive --skip-browser --skip-computer-use \
+     --no-gateway-service \
+     --hermes-home /boot/config/plugins/hermes-agent/persist/hermes-home \
+     --dir /boot/config/plugins/hermes-agent/persist/lib/hermes-agent
+   bash /boot/config/plugins/hermes-agent/rc.hermes-agent start
+   hermes --version
+   ```
 
-- **Status** — installation/links, version (from `install-stamp.json`), model /
-  provider / base URL, profile count, session count (read from `state.db`),
-  gateway running/stopped (via `gateway.pid`), persistent path and `/boot` free
-  space.
-- **Actions** — Install, Restore Symlinks, Update, Uninstall, with live progress
-  and cancel. Mutating actions are POST-only and covered by Unraid's CSRF token.
-- **config.yaml editor** — all secret values (`api_key`, `password`, `token`,
-  `secret`, `access_token`, `client_secret`, …) are masked as
-  `"********#hN"`. The ID is stable: keep the `#hN` suffix if you move a line and
-  the original value is restored on save. Type a real value to set a new
-  secret. Saves are atomic, keep mode `0600`, back up the previous config to
-  `persist/config-backups/` (last 5), and validate YAML fail-closed with a
-  Python interpreter that has PyYAML.
-- **Environment** — lists `.env` key names only; values are never displayed.
-- **Log** — last action output, plugin syslog entries and debug log (rotated at
-  1 MiB).
+   Skipping browser/computer-use keeps the install small (add them later if needed).
+   Re-running the installer to upgrade/reinstall is fine; it is the upstream one.
 
-## What gets persisted
+## Update / maintain
 
-```
-/boot/config/plugins/hermes-agent/persist/
-  hermes-home/              -> /root/.hermes            (config.yaml, .env, auth.json,
-                                                         state.db, sessions, skills,
-                                                         memories, profiles, gateway)
-  lib/hermes-agent/         -> /usr/local/lib/hermes-agent (git checkout; launchers in
-                                                         .hermes/bin/)
-  hermes-home/hermes-agent/  recognized upstream v1.x default layout (if used)
-  bin/hermes*               -> legacy launchers (pre-v1.x installs)
-  uv/                       -> legacy uv runtime (pre-v1.x installs)
+```bash
+hermes update --check        # is a new release available
+hermes update                # native in-place update of checkout + tools
 ```
 
-At boot, `rc.hermes-agent start` (hooked from `/boot/config/go`) links
-`/root/.hermes`, the checkout and the launchers into place (including the ramdisk
-`~/.local/bin` wrappers and a `/etc/profile.d` PATH snippet). It only replaces
-symlinks and refuses to delete real files/directories.
+Nothing to do on the plugin side. Only if upstream ever moved the launcher out of the
+paths listed above would `rc.hermes-agent` need a look (`bash rc.hermes-agent start`
+prints what it linked). Gateway/profile/session management is all Hermes CLI
+(`hermes gateway status|ensure|restart`, `hermes profile list`, …).
 
-## Optional external persist storage
+## Optional: persist on an SSD pool
 
-To keep `/boot` small, make `persist` a symlink to a directory on an SSD pool
-and add `/boot/config/plugins/hermes-agent/storage.conf`:
+If `persist` is a symlink (keeps `/boot` small), create
+`/boot/config/plugins/hermes-agent/storage.conf`:
 
 ```sh
-ln -s /mnt/ssd/hermes-agent/persist /boot/config/plugins/hermes-agent/persist
-cat > /boot/config/plugins/hermes-agent/storage.conf <<'EOF'
 HA_STORAGE_UUID="<filesystem UUID from: blkid -s UUID -o value /dev/sdX>"
 HA_STORAGE_MOUNTPOINT="/mnt/ssd"
 HA_STORAGE_FSTYPE="btrfs"
 HA_STORAGE_MOUNT_OPTIONS="noatime"
 HA_STORAGE_WAIT_SECONDS="30"
-EOF
 ```
 
-On boot, plugin scripts wait for `HA_STORAGE_MOUNTPOINT` (normally mounted by
-Unraid array start), fall back to `mount UUID=...` if needed, and fail closed if
-the storage is unavailable. Free-space checks run on the persist filesystem, and
-uninstall resolves the symlink and deletes the real target safely. Hermes data
-then depends on that pool being mounted; scripts refuse to touch a broken link
-or root-filesystem fallback.
+`hermes-storage.sh` (sourced by rc) waits for the mountpoint during rc start; the boot
+POST-INSTALL path uses the background waiter instead. `hermes_prepare_persist` refuses to
+fall back to the root filesystem.
 
-## Gateway and profiles
+## Uninstall
 
-`hermes-home` contains `profiles/` and the gateway state (`gateway.pid`,
-`gateway_state.json`), so profiles and gateway state survive reboots. The
-plugin **does not autostart** the gateway. On Unraid there is no systemd/OpenRC
-service, so start it manually as a detached runtime, e.g.:
-
-```bash
-hermes gateway ensure        # starts the local gateway runtime if needed
-hermes gateway status        # or: hermes gateway status --json
-```
-
-The **Update** action runs `hermes update --yes` using the persisted launcher
-(1.5 GiB `/boot` preflight), restores links, and if a gateway was running before
-the update and is stopped afterwards it runs `hermes gateway ensure`.
-
-## Manage
-
-| Action | How |
-|---|---|
-| Install / Update / Uninstall | WebGUI **Settings → Utilities → Hermes Agent** |
-| Restore symlinks | `bash /boot/config/plugins/hermes-agent/rc.hermes-agent start` |
-| Remove symlinks | `bash /boot/config/plugins/hermes-agent/rc.hermes-agent stop` |
-| Re-run installer | `bash /boot/config/plugins/hermes-agent/install-hermes.sh` |
-| Update | `bash /boot/config/plugins/hermes-agent/update-hermes.sh` |
-| Uninstall | `bash /boot/config/plugins/hermes-agent/uninstall-hermes.sh` |
-| Test | `hermes --version && hermes chat -q "hi"` |
-
-> **Uninstall warning**: uninstall stops the gateway, saves a small backup
-> (`/boot/config/hermes-agent-backup-<timestamp>.tar.gz`: config.yaml, .env,
-> auth.json, SOUL.md, skills, memories, cron, plugins, profile configs — no
-> state.db/node_modules/tools) and then removes all of `persist/`. For a full
-> manual backup first:
-> `cp -a /boot/config/plugins/hermes-agent/persist/hermes-home ~/hermes-home-backup`.
+Unraid **Plugins → Hermes Agent → Remove** (or `plugin remove hermes-agent.plg`):
+removes the symlinks, legacy left-overs and any old `/boot/config/go` hook line.
+**Hermes data in `persist` is kept.** To remove Hermes as well:
+`rm -rf /boot/config/plugins/hermes-agent/persist` (consider `hermes backup` first).
 
 ## Troubleshooting
 
-- Boot restore log: `grep hermes-agent /var/log/syslog | tail -20`; plugin logs:
-  `/boot/config/plugins/hermes-agent/debug.log` and `last_action.log`.
-- `hermes: command not found` — restore symlinks:
-  `bash /boot/config/plugins/hermes-agent/rc.hermes-agent start`; verify
-  `ls -l /usr/local/bin/hermes` and `ls -l /root/.hermes`.
-- Update/install refused for space — free space on `/boot` (check
-  `df -h /boot`; remove old state snapshots/backups or run `hermes pm gc` if
-  available) and retry.
-- Model/provider shown `(unset)` — edit `config.yaml` in the WebGUI or run
-  `hermes setup` over SSH.
+- `hermes: command not found` → `bash /boot/config/plugins/hermes-agent/rc.hermes-agent start`;
+  check `ls -l /root/.hermes /usr/local/bin/hermes /usr/local/bin/hermes-acp`.
+- Nothing happened at boot → `grep hermes-agent /var/log/syslog` (messages tagged
+  `[hermes-agent]` via logger); confirm `/mnt/ssd` (or your pool) got mounted and
+  `storage.conf` matches; rerun rc start manually.
+- Storage not mounted → service log line `external persist storage unavailable`; array/pool
+  must start first (the background waiter waits for it after boot).
+- `hermes update` failed → that is upstream's updater; plugin is not involved. Check
+  free space on the persist filesystem and `hermes doctor`.
 
 ## Development
 
-Sources live in this directory:
-
 ```
 hermes-agent/
-  scripts/     rc.hermes-agent, hermes-storage.sh, install-hermes.sh,
-               update-hermes.sh, uninstall-hermes.sh, post-install.sh,
-               remove-hook.sh
-  webgui/      HermesAgent.page, action.php, _helpers.php
-  build.php    generates hermes-agent.plg + webgui .txz/.md5 (scripts embedded
-               XML-escaped); also removes stale versioned packages
-  README.md
-  hermes-agent.plg / hermes-agent-<ver>-x86_64-1.{txz,md5}   (generated)
+  scripts/rc.hermes-agent      boot link restore (start/stop; HA_* env overrides for tests)
+  scripts/hermes-storage.sh    optional external persist storage helper
+  scripts/post-install.sh      POST-INSTALL (cleanup + deferred link restore)
+  scripts/remove-hook.sh       REMOVE (drop shim; keeps persist)
+  build.php                    generates hermes-agent.plg (inline XML-escaped scripts)
+  hermes-agent.plg             generated plugin definition
 ```
 
-Build after editing (version defaults to 0.20.3 or pass it):
+Build (no txz/md5/assets any more):
 
 ```bash
-cd hermes-agent
-php build.php 0.20.3
-xmllint --noout hermes-agent.plg
-# md5 file is the bare digest; verify with:
-[ "$(md5sum hermes-agent-0.20.3-x86_64-1.txz | awk '{print $1}')" = "$(cat hermes-agent-0.20.3-x86_64-1.md5)" ] && echo OK
+cd hermes-agent && php build.php 0.21.0 && xmllint --noout hermes-agent.plg
 ```
 
-## License
+Sandbox test of rc without touching the live system: run with `HA_PERSIST`, `HA_ROOT_HOME`,
+`HA_BIN`, `HA_LOCK_FILE` pointing into a temp tree whose `persist` is a real directory.
 
-MIT for this plugin (see [../LICENSE](../LICENSE)). Hermes Agent itself is
-subject to its own upstream license/terms.
+Community plugin, not affiliated with Nous Research or Lime Technology; upstream docs
+never mention Unraid.

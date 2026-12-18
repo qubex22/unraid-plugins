@@ -1,62 +1,38 @@
 #!/bin/bash
-# POST-INSTALL: verify package, install WebGUI, restore links, register plugin,
-# ensure /boot/config/go boot hook. Runs on plugin install and on every boot.
-# It does NOT auto-run the multi-GB Hermes installer at boot; open
-# Settings -> Utilities -> Hermes Agent and click Install instead.
+# POST-INSTALL: runs when the plugin is installed and at every boot (rc.local runs
+# `plugin install` on each /boot/config/plugins/*.plg). This plugin is only a persistence
+# shim: it never installs, updates, configures or starts Hermes.
 set -u
-
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-TXZ="$PLUGIN_DIR/hermes-agent-@@VERSION@@-x86_64-1.txz"
-MD5="$PLUGIN_DIR/hermes-agent-@@VERSION@@-x86_64-1.md5"
 
-if [ ! -f "$TXZ" ] || [ ! -f "$MD5" ]; then
-  echo "ERROR: package or checksum missing ($TXZ / $MD5) - aborting"
-  exit 1
-fi
-SUM1="$(md5sum "$TXZ" | awk '{print $1}')"
-SUM2="$(awk '{print $1}' "$MD5")"
-if [ -z "$SUM1" ] || [ "$SUM1" != "$SUM2" ]; then
-  echo "ERROR: Package checksum mismatch - aborting"
-  rm -f "$TXZ" "$MD5"
-  exit 1
-fi
-if ! upgradepkg --install-new "$TXZ"; then
-  echo "ERROR: upgradepkg failed"
-  exit 1
+# Payload of earlier plugin versions (WebGUI page, installer/updater/uninstaller scripts,
+# package + checksum, misc files): not used anymore, remove so the plugin dir stays minimal.
+rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DIR"/uninstall-hermes.sh \
+      "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5 \
+      "$PLUGIN_DIR"/test_mask.php "$PLUGIN_DIR"/verify_remote.sh \
+      "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2>/dev/null || true
+rm -rf /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
+
+# 0.20.x added a /boot/config/go boot hook; the rc.local plugin-install pass now runs this
+# script every boot, so drop that hook (idempotent; other lines untouched).
+if [ -f /boot/config/go ]; then
+  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2>/dev/null || true
 fi
 
-# Remove stale versioned packages from the plugin directory.
-CUR_TXZ="$(basename "$TXZ")"
-CUR_MD5="$(basename "$MD5")"
-for f in "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5; do
-  [ -e "$f" ] || continue
-  b="$(basename "$f")"
-  [ "$b" = "$CUR_TXZ" ] || [ "$b" = "$CUR_MD5" ] || rm -f "$f"
+# Ramdisk leftovers this plugin no longer creates (only symlinks / its own wrapper/snippet).
+[ -L /usr/local/lib/hermes-agent ] && rm -f /usr/local/lib/hermes-agent
+[ -L /usr/local/share/uv ] && rm -f /usr/local/share/uv
+if [ -L /usr/local/bin/hermes-agent ]; then
+  rm -f /usr/local/bin/hermes-agent
+elif [ -f /usr/local/bin/hermes-agent ] && grep -q 'hermes-agent-plugin wrapper' /usr/local/bin/hermes-agent 2>/dev/null; then
+  rm -f /usr/local/bin/hermes-agent
+fi
+for n in hermes hermes-acp hermes-agent; do
+  [ -L "/root/.local/bin/$n" ] && rm -f "/root/.local/bin/$n"
 done
+rm -f /etc/profile.d/hermes-agent.sh 2>/dev/null || true
 
-chmod 755 /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
-chmod 644 /usr/local/emhttp/plugins/hermes-agent/* 2>/dev/null || true
-
-bash "$PLUGIN_DIR/rc.hermes-agent" start --if-storage-ready || echo "hermes-agent: rc.hermes-agent start reported an error"
-
-# Register with the Plugins tab (ShowPlugins.php checks symlinks in /var/log/plugins).
-ln -sfn "/boot/config/plugins/hermes-agent.plg" "/var/log/plugins/hermes-agent.plg"
-
-# Idempotent boot hook: append only when absent; never rewrite/reorder /boot/config/go.
-GO="/boot/config/go"
-if [ -f "$GO" ] && ! grep -Fq "$PLUGIN_DIR/rc.hermes-agent start" "$GO" 2>/dev/null; then
-  {
-    printf '\n# Hermes Agent - restore symlinks on boot\n'
-    printf 'bash %s/rc.hermes-agent start\n' "$PLUGIN_DIR"
-  } >> "$GO" || echo "hermes-agent: WARNING could not append boot hook to $GO"
-fi
-
-if [ ! -d "$PLUGIN_DIR/persist/lib/hermes-agent" ] && [ ! -d "$PLUGIN_DIR/persist/hermes-home/hermes-agent" ]; then
-  echo "hermes-agent: Hermes Agent is not installed yet."
-  echo " Open Settings -> Utilities -> Hermes Agent and click 'Install Hermes Agent'."
-fi
-echo ""
-echo "-----------------------------------------------------------"
-echo " hermes-agent plugin installed successfully."
-echo " Go to Settings -> Utilities -> Hermes Agent."
-echo "-----------------------------------------------------------"
+# Register with the Plugins tab, then restore links (deferred at boot until persist mounts).
+ln -sfn /boot/config/plugins/hermes-agent.plg /var/log/plugins/hermes-agent.plg 2>/dev/null || true
+bash "$PLUGIN_DIR/rc.hermes-agent" start --background-if-needed || true
+exit 0

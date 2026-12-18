@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.20.3">
+<!ENTITY version   "0.21.0">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -14,84 +14,56 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" min="6.10.0" support="https://github.com/qubex22/unraid-plugins/issues">
 
 <CHANGES>
-###&version;
-- Fix: WebGUI gateway status under Hermes Agent v1.x: read gateway_state.json
-  (with legacy gateway.pid fallback) so a live gateway shows Running instead of
-  Stopped when Hermes no longer writes gateway.pid.
+###0.21.0
+- Slim to a persistence shim: no WebGUI page/actions, no installer, no updater, no
+  uninstaller. Hermes is installed and updated natively (`install.sh`, `hermes update`);
+  Hermes updates need no plugin update.
+- Boot restore is layout-agnostic: only /root/.hermes -> persist/hermes-home and
+  /usr/local/bin/hermes{,-acp} -> the install's .hermes/bin/* are linked. The install dir
+  is discovered at boot (persist/hermes-home/hermes-agent, persist/lib/hermes-agent, then
+  a bounded find under persist).
+- No /boot/config/go hook: rc.local runs plugin POST-INSTALL at every boot; it links now
+  when persist is mounted, otherwise a single background waiter does after the pool mounts.
+- POST-INSTALL removes payload of older versions (txz/md5, installer/updater/uninstaller,
+  test_mask.php, verify_remote.sh, logs, WebGUI dir, legacy ramdisk links and profile.d
+  snippet). REMOVE drops the shim but keeps Hermes data in persist.
+###0.20.3
+- Fix: WebGUI gateway status under Hermes Agent v1.x read gateway_state.json.
 ###0.20.2
-- Fix: Unraid rc.local re-runs plugin POST-INSTALL before /boot/config/go
-  (array/emhttpd start). POST-INSTALL now calls `rc.hermes-agent start
-  --if-storage-ready`, which skips quietly while external persist storage is
-  not mounted yet, and storage checks only apply when persist is a symlink.
-  Avoids waiting on/mounting the pool before the array is started.
+- Fix: POST-INSTALL ran before the array mounted; skip while external persist storage is
+  not mounted yet (`rc.hermes-agent start --if-storage-ready`).
 ###0.20.1
-- Add: optional external persist storage (e.g. an SSD pool under /mnt): make
-  persist a symlink and add storage.conf (filesystem UUID + mountpoint).
-  Scripts wait for/mount that filesystem before use, check free space on the
-  persist filesystem, and uninstall resolves a symlink safely to delete the
-  real target instead of only the link.
+- Add: optional external persist storage (persist symlink + storage.conf UUID/mountpoint).
 ###0.20.0
-- Rework install/persistence for current Hermes Agent v1.x layout: the official
-  installer runs with --hermes-home/--dir directly onto /boot (canonical
-  persist/lib/hermes-agent checkout); both legacy and new layouts are detected.
-- Add: restore modern .hermes/bin launchers into /usr/local/bin and ~/.local/bin,
-  recreate hermes-agent wrapper; refuse to delete real dirs/files; flock rc.
-- Add: WebGUI actions are POST-only with Unraid CSRF; config editor masks all
-  secret keys (api_key, password, token, secret, ...) with stable placeholder
-  IDs that survive reordering; atomic saves with backups; YAML validation uses
-  a real PyYAML interpreter and fails closed; sessions counted from state.db;
-  gateway/profile/free-space status; version from install-stamp.json; log
-  rotation; unique runner files with safe cancel and stale-run detection.
-- Add: /boot free-space preflight for install/update; update runs
-  'hermes update --yes' with resolved launcher and restores a running gateway;
-  uninstall saves a small config/skills backup before removing persist.
-- Fix: boot hook appended only when missing (no reorder/rewrite each boot);
-  POST-INSTALL no longer auto-runs the multi-GB installer at boot; package md5
-  checks verify files exist; checksum/upgradepkg failures abort; docs updated.
-- Repo: WebGUI sources in webgui/ and scripts in scripts/; build.php generates
-  the .plg and webgui .txz deterministically.
-###0.19.3
-- Fix: mask nested api_key values (any indentation) in config editor; never leak secrets.
-- Fix: YAML validation now fails closed on parse errors (exit-code based).
-###0.19.2
-- Add: WebGUI page under Settings -&gt; Utilities (status, config.yaml editor with
-  masked secrets, environment overview, action log + live progress for
-  install/restore/update/uninstall).
-- Add: update-hermes.sh (runs 'hermes update' in place on /boot, then restores symlinks).
-- Add: WebGUI package (txz) verified by checksum and installed via upgradepkg.
+- Support Hermes v1.x layout; WebGUI with CSRF, masked secrets, atomic config saves,
+  installer/update/uninstall actions; external storage helpers.
 ###0.19.1
-- Initial release: persistent Hermes Agent (Nous Research AI agent).
-- The full install lives in &plgPATH;/persist and survives reboots.
-- Self-contained: ships rc.hermes-agent (boot restore) + install/uninstall scripts.
+- Initial release: persistent Hermes Agent for Unraid on /boot.
 </CHANGES>
 
-<!-- Download WebGUI package -->
-<FILE Name="&plgPATH;/&plgNAME;.txz">
-<URL>&pkgURL;/&plgNAME;.txz</URL>
-</FILE>
-
-<FILE Name="&plgPATH;/&plgNAME;.md5">
-<URL>&pkgURL;/&plgNAME;.md5</URL>
-</FILE>
-
-<!-- Boot-time symlink restore script -->
+<!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes) -->
 <FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755">
 <INLINE>
 #!/bin/bash
-# rc.hermes-agent — boot-time restore for persistent Hermes Agent on Unraid.
+# rc.hermes-agent — minimal boot-time link restore for a native Hermes Agent install on Unraid.
 #
-# /boot persists; /root, /usr/local and /tmp are ramdisk and wiped at reboot.
-# The real install lives under /boot/config/plugins/hermes-agent/persist:
-#   hermes-home/              -&gt; /root/.hermes                 (config, .env, state, profiles)
-#   lib/hermes-agent/         -&gt; /usr/local/lib/hermes-agent   (plugin canonical checkout)
-#   hermes-home/hermes-agent  -&gt; upstream default layout (detected too)
-#   bin/hermes*               -&gt; legacy wrappers (pre-v1.x installs)
-#   uv/                       -&gt; legacy uv runtime (pre-v1.x installs)
+# Unraid wipes /root and /usr/local at reboot; /boot persists. Hermes itself is installed and
+# updated natively (official installer + `hermes update`); everything it needs lives in the
+# persist directory (default: this plugin dir + /persist, optionally a symlink to a pool such
+# as /mnt/ssd/hermes-agent/persist). This script ONLY recreates the links that make that
+# persisted install usable after boot:
 #
-# Modern installs use &lt;install&gt;/.hermes/bin/{hermes,hermes-acp}; this script
-# links those into /usr/local/bin and ~/.local/bin (both are ramdisk too).
+#   /root/.hermes                 -&gt; &lt;persist&gt;/hermes-home                     (HERMES_HOME)
+#   /usr/local/bin/hermes{-acp}   -&gt; &lt;install&gt;/.hermes/bin/hermes{-acp}
 #
-# Paths are env-overridable (HA_*) so the logic can be tested in a sandbox.
+# It never installs, updates, configures or starts Hermes, and only removes/creates symlinks
+# it owns. Hermes updates do not require plugin updates: the install directory is discovered
+# at boot (persist/hermes-home/hermes-agent, persist/lib/hermes-agent, then a bounded find).
+#
+# Usage: rc.hermes-agent start [--if-storage-ready|--background-if-needed]
+#        rc.hermes-agent stop
+#
+# Paths are env-overridable (HA_*) for sandbox tests.
 set -u
 
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2&gt;/dev/null &amp;&amp; pwd || echo /boot/config/plugins/hermes-agent)"
@@ -99,12 +71,9 @@ PERSIST="${HA_PERSIST:-$PLUGIN_DIR/persist}"
 ROOT_HOME="${HA_ROOT_HOME:-/root}"
 HERMES_HOME="$ROOT_HOME/.hermes"
 HOME_REAL="$PERSIST/hermes-home"
-LIB="${HA_LIB:-/usr/local/lib}"
 BIN="${HA_BIN:-/usr/local/bin}"
-SHARE="${HA_SHARE:-/usr/local/share}"
-LOCAL_BIN="${HA_LOCAL_BIN:-$ROOT_HOME/.local/bin}"
-PROFILE_D="${HA_PROFILE_D:-/etc/profile.d}"
 LOCK_FILE="${HA_LOCK_FILE:-/var/run/hermes-agent-rc.lock}"
+BOOT_LOCK="$LOCK_FILE.wait"
 
 if [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
   # shellcheck disable=SC1091
@@ -113,147 +82,141 @@ fi
 
 log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
 
-detect_install_dir() {
+storage_configured() {
+  declare -F hermes_storage_conf &gt;/dev/null 2&gt;&amp;1 || return 1
+  [ -f "$(hermes_storage_conf)" ]
+}
+
+storage_ready() {
+  if declare -F hermes_storage_ready &gt;/dev/null 2&gt;&amp;1; then hermes_storage_ready; else return 0; fi
+}
+
+# Install dir that carries .hermes/bin/hermes.
+find_install_dir() {
   local d
-  for d in "$PERSIST/lib/hermes-agent" "$HOME_REAL/hermes-agent"; do
-    if [ -f "$d/.hermes/bin/hermes" ] || [ -f "$d/install-stamp.json" ] || [ -d "$d/.git" ] || [ -f "$d/hermes" ]; then
-      echo "$d"
-      return 0
-    fi
+  for d in "$HOME_REAL/hermes-agent" "$PERSIST/lib/hermes-agent"; do
+    [ -f "$d/.hermes/bin/hermes" ] &amp;&amp; { printf '%s\n' "$d"; return 0; }
   done
+  if [ -d "$PERSIST" ]; then
+    d="$(find "$PERSIST" -maxdepth 5 -type f -path '*/.hermes/bin/hermes' 2&gt;/dev/null | head -n1)"
+    if [ -n "$d" ]; then printf '%s\n' "${d%/.hermes/bin/hermes}"; return 0; fi
+  fi
   return 1
 }
 
-# Replace $2 with a symlink to $1. Never deletes a real file or directory.
-replace_symlink() {
+# Symlink $2 -&gt; $1. Never deletes a real file/directory; accepts an existing Hermes wrapper.
+ensure_link() {
   local target="$1" link="$2"
   if [ -L "$link" ]; then
     [ "$(readlink "$link" 2&gt;/dev/null)" = "$target" ] &amp;&amp; return 0
-    ln -sfn "$target" "$link" || { log "WARNING: could not update $link"; return 1; }
+    ln -sfn "$target" "$link" &amp;&amp; return 0
   elif [ -e "$link" ]; then
-    log "WARNING: $link exists and is not a symlink; refusing to replace it."
-    return 1
+    # Upstream's installer may replace launchers with tiny wrapper scripts; leave those alone.
+    if [ -f "$link" ] &amp;&amp; grep -qF '.hermes/bin/' "$link" 2&gt;/dev/null; then return 0; fi
+    log "WARNING: $link exists and is not a Hermes link; leaving it untouched."
+    return 0
   else
-    ln -s "$target" "$link" || { log "WARNING: could not create $link -&gt; $target"; return 1; }
+    ln -s "$target" "$link" &amp;&amp; return 0
   fi
+  log "WARNING: could not link $link -&gt; $target"
+  return 1
 }
 
-write_agent_wrapper() {
-  local dest="$1" launcher="$2"
-  if [ -L "$dest" ]; then
-    rm -f "$dest"
-  elif [ -e "$dest" ]; then
-    if [ ! -f "$dest" ] || ! grep -qE 'hermes-agent-plugin|--run-module run_agent|\.hermes/bin/hermes' "$dest" 2&gt;/dev/null; then
-      log "WARNING: $dest exists and is not a plugin wrapper; refusing to replace it."
-      return 1
-    fi
+is_plugin_link() {  # true when $1 is a symlink into our persist
+  [ -L "$1" ] || return 1
+  case "$(readlink "$1" 2&gt;/dev/null)" in "$PERSIST"/*) return 0 ;; esac
+  return 1
+}
+
+link_now() {
+  local install_dir name src
+  install_dir="$(find_install_dir || true)"
+  if [ ! -d "$HOME_REAL" ] &amp;&amp; [ -z "$install_dir" ]; then
+    log "Nothing to link: no Hermes install found under $PERSIST (install Hermes natively first)."
+    return 0
   fi
-  cat &gt; "$dest" &lt;&lt;EOF
-#!/bin/sh
-# hermes-agent-plugin wrapper
-exec "$launcher" --run-module run_agent "\$@"
-EOF
-  chmod 0755 "$dest" 2&gt;/dev/null || true
+  mkdir -p "$ROOT_HOME" "$BIN" 2&gt;/dev/null || true
+  if [ -d "$HOME_REAL" ]; then
+    ensure_link "$HOME_REAL" "$HERMES_HOME" || true
+  fi
+  if [ -n "$install_dir" ]; then
+    for name in hermes hermes-acp; do
+      src="$install_dir/.hermes/bin/$name"
+      [ -f "$src" ] &amp;&amp; { ensure_link "$src" "$BIN/$name" || true; }
+    done
+    log "Links ready: $HERMES_HOME, $BIN/hermes{,-acp} -&gt; $install_dir/.hermes/bin"
+  elif [ -f "$PERSIST/bin/hermes" ]; then
+    # Very old layouts: wrappers directly in persist/bin.
+    for name in hermes hermes-acp; do
+      [ -f "$PERSIST/bin/$name" ] &amp;&amp; { ensure_link "$PERSIST/bin/$name" "$BIN/$name" || true; }
+    done
+    log "Links ready (legacy persist/bin layout)."
+  else
+    log "Links ready: $HERMES_HOME only (no .hermes/bin launcher found)."
+  fi
 }
 
 start() {
-  local install_dir f mode="${1:-}"
+  local mode="${1:-}"
   if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
     if [ "$mode" = "--if-storage-ready" ]; then
-      if ! hermes_storage_ready; then
-        log "External persist storage not mounted yet; skipping link restore."
-        return 0
-      fi
-    else
-      hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
+      storage_ready || { log "External persist storage not mounted yet; skipping."; return 0; }
     fi
+    hermes_ensure_storage || { log "ERROR: external persist storage unavailable; not restoring links."; return 1; }
     hermes_prepare_persist "$PERSIST" || { log "ERROR: persist link target unavailable; not restoring links."; return 1; }
   fi
-  install_dir="$(detect_install_dir 2&gt;/dev/null || true)"
-  if [ -z "$install_dir" ] &amp;&amp; [ ! -d "$HOME_REAL" ]; then
-    log "Not installed. Open Settings -&gt; Utilities -&gt; Hermes Agent and click Install."
-    return 0
-  fi
+  link_now
+}
 
-  mkdir -p "$ROOT_HOME" "$LIB" "$BIN" "$SHARE" "$LOCAL_BIN" 2&gt;/dev/null || true
+# At boot, POST-INSTALL runs from rc.local before the array (and any pool holding persist) is
+# mounted. Wait in the background for the storage, then link.
+wait_bg() {
+  local i
+  for i in $(seq 1 1800); do
+    storage_ready &amp;&amp; break
+    sleep 1
+  done
+  start
+}
 
-  # 1) HERMES_HOME first: launchers and runtime tools resolve through it.
-  if [ -d "$HOME_REAL" ]; then
-    replace_symlink "$HOME_REAL" "$HERMES_HOME" || return 1
+background_if_needed() {
+  if [ ! -L "$PERSIST" ] || ! storage_configured || storage_ready; then
+    start
+    return $?
   fi
-
-  # 2) Repo tree + legacy uv runtime (so old venv interpreters keep resolving).
-  if [ -d "$PERSIST/lib/hermes-agent" ]; then
-    replace_symlink "$PERSIST/lib/hermes-agent" "$LIB/hermes-agent" || true
-  fi
-  if [ -d "$PERSIST/uv" ]; then
-    replace_symlink "$PERSIST/uv" "$SHARE/uv" || true
-  fi
-
-  # 3) Launchers: prefer the modern .hermes/bin scripts.
-  if [ -n "$install_dir" ] &amp;&amp; [ -f "$install_dir/.hermes/bin/hermes" ]; then
-    replace_symlink "$install_dir/.hermes/bin/hermes" "$BIN/hermes" || true
-    replace_symlink "$install_dir/.hermes/bin/hermes" "$LOCAL_BIN/hermes" || true
-    if [ -f "$install_dir/.hermes/bin/hermes-acp" ]; then
-      replace_symlink "$install_dir/.hermes/bin/hermes-acp" "$BIN/hermes-acp" || true
-      replace_symlink "$install_dir/.hermes/bin/hermes-acp" "$LOCAL_BIN/hermes-acp" || true
-    fi
-    write_agent_wrapper "$LOCAL_BIN/hermes-agent" "$install_dir/.hermes/bin/hermes" || true
-    write_agent_wrapper "$BIN/hermes-agent" "$install_dir/.hermes/bin/hermes" || true
-  else
-    for f in hermes hermes-agent hermes-acp; do
-      if [ -f "$PERSIST/bin/$f" ]; then
-        replace_symlink "$PERSIST/bin/$f" "$BIN/$f" || true
-        replace_symlink "$PERSIST/bin/$f" "$LOCAL_BIN/$f" || true
-      fi
-    done
-  fi
-
-  # 4) PATH for interactive shells (ramdisk profile.d is recreated each boot).
-  if [ -d "$PROFILE_D" ]; then
-    printf '# Hermes Agent plugin: user launchers on PATH\nexport PATH="%s:$PATH"\n' "$LOCAL_BIN" &gt; "$PROFILE_D/hermes-agent.sh" 2&gt;/dev/null || true
-    chmod 0644 "$PROFILE_D/hermes-agent.sh" 2&gt;/dev/null || true
-  fi
-
-  if [ -n "$install_dir" ]; then
-    log "Hermes Agent ready ($install_dir)."
-  else
-    log "Hermes Agent links restored."
-  fi
+  (
+    exec 8&gt;&amp;- 2&gt;/dev/null || true     # do not inherit the main lock in the waiter
+    flock -n 9 || exit 0
+    wait_bg
+  ) 9&gt;"$BOOT_LOCK" &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;
+  log "External persist storage not ready; link restore waits in the background."
 }
 
 stop() {
   local f
-  log "Removing Hermes Agent symlinks..."
   for f in hermes hermes-acp; do
-    [ -L "$BIN/$f" ] &amp;&amp; rm -f "$BIN/$f"
-    [ -L "$LOCAL_BIN/$f" ] &amp;&amp; rm -f "$LOCAL_BIN/$f"
+    is_plugin_link "$BIN/$f" &amp;&amp; rm -f "$BIN/$f"
   done
-  local p
-  for p in "$BIN/hermes-agent" "$LOCAL_BIN/hermes-agent"; do
-    if [ -L "$p" ]; then
-      rm -f "$p"
-    elif [ -f "$p" ] &amp;&amp; grep -qE 'hermes-agent-plugin|hermes-agent/persist|/boot/config/plugins/hermes-agent' "$p" 2&gt;/dev/null; then
-      rm -f "$p"
-    fi
-  done
-  [ -L "$LIB/hermes-agent" ] &amp;&amp; rm -f "$LIB/hermes-agent"
-  [ -L "$SHARE/uv" ] &amp;&amp; rm -f "$SHARE/uv"
-  [ -L "$HERMES_HOME" ] &amp;&amp; rm -f "$HERMES_HOME"
-  rm -f "$PROFILE_D/hermes-agent.sh" 2&gt;/dev/null || true
+  is_plugin_link "$HERMES_HOME" &amp;&amp; rm -f "$HERMES_HOME"
+  log "Plugin symlinks removed."
 }
 
 main() {
   if command -v flock &gt;/dev/null 2&gt;&amp;1; then
     mkdir -p "$(dirname "$LOCK_FILE")" 2&gt;/dev/null || true
-    exec 9&gt;"$LOCK_FILE" 2&gt;/dev/null || true
-    flock -w 15 9 2&gt;/dev/null || true
+    exec 8&gt;"$LOCK_FILE" 2&gt;/dev/null || true
+    flock -w 15 8 2&gt;/dev/null || true
   fi
   local rc=0
   case "${1:-}" in
-    start) start "${2:-}" || rc=$? ;;
-    stop)  stop  || rc=$? ;;
-    *) echo "Usage: $0 {start|stop}" &gt;&amp;2; return 2 ;;
+    start)
+      case "${2:-}" in
+        --background-if-needed) background_if_needed || rc=$? ;;
+        *) start "${2:-}" || rc=$? ;;
+      esac
+      ;;
+    stop) stop || rc=$? ;;
+    *) echo "Usage: $0 {start [--if-storage-ready|--background-if-needed]|stop}" &gt;&amp;2; return 2 ;;
   esac
   return $rc
 }
@@ -365,400 +328,71 @@ hermes_prepare_persist() {
 </INLINE>
 </FILE>
 
-<!-- One-time install script (official installer directly onto /boot) -->
-<FILE Name="&plgPATH;/install-hermes.sh" Mode="0755">
-<INLINE>
-#!/bin/bash
-# install-hermes.sh — persistent install of Hermes Agent on Unraid.
-#
-# Runs the official installer directly onto /boot (no ramdisk copy):
-#   HERMES_HOME = &lt;plugin&gt;/persist/hermes-home        -&gt; symlinked to /root/.hermes
-#   INSTALL_DIR = &lt;plugin&gt;/persist/lib/hermes-agent   (via --dir)
-#
-# Works with the current upstream installer (v1.x), which installs its repo
-# under $HERMES_HOME/hermes-agent by default and keeps runtime tools under
-# $HERMES_HOME/tools; --dir keeps a single canonical location for this plugin.
-set -o pipefail
-
-PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2&gt;/dev/null &amp;&amp; pwd || echo /boot/config/plugins/hermes-agent)"
-PERSIST="${HA_PERSIST:-$PLUGIN_DIR/persist}"
-HERMES_HOME_REAL="$PERSIST/hermes-home"
-INSTALL_DIR="$PERSIST/lib/hermes-agent"
-ROOT_HOME="${HA_ROOT_HOME:-/root}"
-ROOT_HERMES="$ROOT_HOME/.hermes"
-GO_FILE="${HA_GO_FILE:-/boot/config/go}"
-INSTALLER_URL="${HA_INSTALLER_URL:-https://hermes-agent.nousresearch.com/install.sh}"
-
-log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
-die() { log "ERROR: $*"; exit 1; }
-
-if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$PLUGIN_DIR/hermes-storage.sh"
-fi
-if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
-  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
-  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
-fi
-
-already_installed() {
-  [ -f "$INSTALL_DIR/.hermes/bin/hermes" ] &amp;&amp; return 0
-  [ -x "$INSTALL_DIR/venv/bin/python" ] &amp;&amp; [ -f "$INSTALL_DIR/hermes" ] &amp;&amp; return 0
-  [ -f "$HERMES_HOME_REAL/hermes-agent/.hermes/bin/hermes" ] &amp;&amp; return 0
-  return 1
-}
-
-ensure_go_hook() {
-  [ -f "$GO_FILE" ] || return 0
-  if grep -Fq "$PLUGIN_DIR/rc.hermes-agent start" "$GO_FILE" 2&gt;/dev/null; then
-    return 0
-  fi
-  {
-    printf '\n# Hermes Agent - restore symlinks on boot\n'
-    printf 'bash %s/rc.hermes-agent start\n' "$PLUGIN_DIR"
-  } &gt;&gt; "$GO_FILE" || log "WARNING: could not append boot hook to $GO_FILE"
-}
-
-link_root_home() {
-  mkdir -p "$HERMES_HOME_REAL" "$ROOT_HOME" || die "could not create $HERMES_HOME_REAL"
-  if [ -L "$ROOT_HERMES" ]; then
-    ln -sfn "$HERMES_HOME_REAL" "$ROOT_HERMES" || die "could not update symlink $ROOT_HERMES"
-  elif [ -e "$ROOT_HERMES" ]; then
-    if [ -d "$ROOT_HERMES" ] &amp;&amp; [ -z "$(ls -A "$ROOT_HERMES" 2&gt;/dev/null)" ]; then
-      rmdir "$ROOT_HERMES" || die "could not remove empty $ROOT_HERMES"
-      ln -s "$HERMES_HOME_REAL" "$ROOT_HERMES" || die "could not create symlink $ROOT_HERMES"
-    else
-      die "$ROOT_HERMES exists and is not empty; move it aside (mv $ROOT_HERMES ${ROOT_HERMES}.bak) and retry"
-    fi
-  else
-    ln -s "$HERMES_HOME_REAL" "$ROOT_HERMES" || die "could not create symlink $ROOT_HERMES"
-  fi
-}
-
-if already_installed; then
-  log "Hermes Agent is already installed in $PERSIST; restoring links."
-  bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed"
-  ensure_go_hook
-  exit 0
-fi
-
-# Free-space preflight: fresh install is multi-GB (runtime tools + repo + deps).
-space_path="$PERSIST"
-[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
-avail_kb="$(df -Pk "$space_path" 2&gt;/dev/null | awk 'NR==2 {print $4}')"
-if [ -n "$avail_kb" ]; then
-  log "Free space on persist filesystem ($space_path): $((avail_kb / 1024)) MiB"
-  if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] &amp;&amp; [ "$avail_kb" -lt $((8 * 1024 * 1024)) ]; then
-    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need about 8 GiB). Free space and retry."
-  fi
-fi
-
-link_root_home
-mkdir -p "$PERSIST/lib" "$HERMES_HOME_REAL" || die "could not create persist directories"
-
-# Download the official installer to a private temp file before running it.
-tmp="$(mktemp /tmp/hermes-install.XXXXXX.sh)" || die "could not create temp file"
-trap 'rm -f "$tmp"' EXIT
-log "Downloading official Hermes installer..."
-curl -fsSL --retry 3 --connect-timeout 15 "$INSTALLER_URL" -o "$tmp" || die "could not download installer from $INSTALLER_URL"
-[ -s "$tmp" ] || die "downloaded installer is empty"
-grep -q 'HERMES_HOME' "$tmp" || die "downloaded file does not look like the Hermes installer"
-
-log "Running official Hermes installer (persist on /boot; browser/computer-use skipped)..."
-bash "$tmp" --non-interactive --skip-browser --skip-computer-use --no-gateway-service \
-  --hermes-home "$HERMES_HOME_REAL" --dir "$INSTALL_DIR" \
-  || die "official installer failed; see log above"
-
-# Verify what the installer produced.
-if [ ! -f "$INSTALL_DIR/.hermes/bin/hermes" ] &amp;&amp; [ ! -x "$INSTALL_DIR/venv/bin/python" ]; then
-  die "installer finished but no launcher was found under $INSTALL_DIR"
-fi
-[ -d "$HERMES_HOME_REAL" ] || die "installer finished but HERMES_HOME is missing: $HERMES_HOME_REAL"
-
-bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed"
-ensure_go_hook
-log "Install complete. Run: hermes"
-</INLINE>
-</FILE>
-
-<!-- Update script -->
-<FILE Name="&plgPATH;/update-hermes.sh" Mode="0755">
-<INLINE>
-#!/bin/bash
-# update-hermes.sh — update Hermes Agent in place (git checkout on /boot) and
-# re-restore links. Restarts a gateway that was running before the update.
-set -o pipefail
-
-PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2&gt;/dev/null &amp;&amp; pwd || echo /boot/config/plugins/hermes-agent)"
-PERSIST="${HA_PERSIST:-$PLUGIN_DIR/persist}"
-HOME_REAL="$PERSIST/hermes-home"
-ROOT_HOME="${HA_ROOT_HOME:-/root}"
-BIN="${HA_BIN:-/usr/local/bin}"
-export HERMES_HOME="$HOME_REAL"
-export PATH="$BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-
-log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
-die() { log "ERROR: $*"; exit 1; }
-
-if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$PLUGIN_DIR/hermes-storage.sh"
-fi
-if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
-  hermes_ensure_storage || die "external persist storage is not mounted; check $PLUGIN_DIR/storage.conf"
-  hermes_prepare_persist "$PERSIST" || die "persist link target is not ready"
-fi
-
-resolve_launcher() {
-  local d
-  for d in "$PERSIST/lib/hermes-agent" "$HOME_REAL/hermes-agent"; do
-    if [ -f "$d/.hermes/bin/hermes" ]; then echo "$d/.hermes/bin/hermes"; return 0; fi
-  done
-  if [ -f "$PERSIST/bin/hermes" ]; then echo "$PERSIST/bin/hermes"; return 0; fi
-  return 1
-}
-
-gateway_pid() {
-  local pf="$HOME_REAL/gateway.pid" pid
-  [ -f "$pf" ] || return 1
-  pid="$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$pf" 2&gt;/dev/null | head -n1)"
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  echo "$pid"
-}
-
-bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed"
-HERMES_BIN="$(resolve_launcher || true)"
-[ -n "$HERMES_BIN" ] || die "Hermes launcher not found; run install-hermes.sh first"
-
-space_path="$PERSIST"
-[ -e "$space_path" ] || space_path="$PLUGIN_DIR"
-avail_kb="$(df -Pk "$space_path" 2&gt;/dev/null | awk 'NR==2 {print $4}')"
-if [ -n "$avail_kb" ]; then
-  log "Free space on persist filesystem ($space_path) before update: $((avail_kb / 1024)) MiB"
-  if [ "${HA_SKIP_SPACE_CHECK:-0}" != "1" ] &amp;&amp; [ "$avail_kb" -lt $((1536 * 1024)) ]; then
-    die "Not enough free space on the persist filesystem ($space_path: ${avail_kb} KiB available; need at least 1.5 GiB for an update). Free space and retry."
-  fi
-fi
-
-old_pid="$(gateway_pid || true)"
-was_running=0
-if [ -n "$old_pid" ] &amp;&amp; kill -0 "$old_pid" 2&gt;/dev/null; then was_running=1; fi
-
-log "Running: $HERMES_BIN update --yes"
-"$HERMES_BIN" update --yes 2&gt;&amp;1
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  log "ERROR: hermes update failed (exit $rc)"
-  exit "$rc"
-fi
-
-bash "$PLUGIN_DIR/rc.hermes-agent" start || die "rc.hermes-agent start failed after update"
-
-if [ "$was_running" = "1" ]; then
-  now_pid="$(gateway_pid || true)"
-  if [ -z "$now_pid" ] || ! kill -0 "$now_pid" 2&gt;/dev/null; then
-    log "Gateway was running before the update and is not running now; starting it (gateway ensure)..."
-    timeout 120 "$HERMES_BIN" gateway ensure 2&gt;&amp;1
-    grc=$?
-    [ "$grc" -eq 0 ] || log "WARNING: gateway ensure failed (exit $grc) - start it manually: $HERMES_BIN gateway ensure"
-  fi
-fi
-
-version_line="$(timeout 30 "$HERMES_BIN" --version 2&gt;/dev/null | head -n1 || true)"
-[ -n "$version_line" ] &amp;&amp; log "Now: $version_line"
-log "Update complete."
-</INLINE>
-</FILE>
-
-<!-- Uninstall script (backs up small config, removes persist) -->
-<FILE Name="&plgPATH;/uninstall-hermes.sh" Mode="0755">
-<INLINE>
-#!/bin/bash
-# uninstall-hermes.sh — remove Hermes Agent and persistent data from /boot.
-# Saves a small config/skills backup first (no state.db / tools / caches).
-set -u
-
-PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2&gt;/dev/null &amp;&amp; pwd || echo /boot/config/plugins/hermes-agent)"
-PERSIST="${HA_PERSIST:-$PLUGIN_DIR/persist}"
-HOME_REAL="$PERSIST/hermes-home"
-BACKUP_DIR="${HA_BACKUP_DIR:-/boot/config}"
-GO_FILE="${HA_GO_FILE:-/boot/config/go}"
-
-log() { echo "[hermes-agent] $*"; logger -t "hermes-agent" "$*" 2&gt;/dev/null || true; }
-
-if [ -L "$PERSIST" ] &amp;&amp; [ -f "$PLUGIN_DIR/hermes-storage.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$PLUGIN_DIR/hermes-storage.sh"
-fi
-if [ -L "$PERSIST" ] &amp;&amp; declare -F hermes_ensure_storage &gt;/dev/null 2&gt;&amp;1; then
-  hermes_ensure_storage || { log "ERROR: external persist storage unavailable; refusing to uninstall."; exit 1; }
-fi
-
-backup_config() {
-  [ -d "$HOME_REAL" ] || return 0
-  local stamp backup f d
-  local items=()
-  stamp="$(date +%Y%m%d-%H%M%S)"
-  backup="$BACKUP_DIR/hermes-agent-backup-$stamp.tar.gz"
-  mkdir -p "$BACKUP_DIR" 2&gt;/dev/null || return 0
-  for f in config.yaml .env auth.json SOUL.md; do
-    [ -e "$HOME_REAL/$f" ] &amp;&amp; items+=("$f")
-  done
-  for d in skills memories cron plugins profiles; do
-    [ -d "$HOME_REAL/$d" ] &amp;&amp; items+=("$d")
-  done
-  if [ ${#items[@]} -eq 0 ]; then
-    log "No config files to back up."
-    return 0
-  fi
-  if tar -czf "$backup" -C "$HOME_REAL" \
-      --exclude='state.db*' --exclude='*/state.db*' \
-      --exclude='cache' --exclude='*/cache' \
-      --exclude='node_modules' --exclude='*/node_modules' \
-      "${items[@]}" 2&gt;/dev/null; then
-    chmod 0600 "$backup" 2&gt;/dev/null || true
-    log "Saved small config backup: $backup"
-  else
-    rm -f "$backup" 2&gt;/dev/null || true
-    log "WARNING: config backup failed; continuing with removal."
-  fi
-}
-
-# Stop gateway processes started from this persisted install before deleting files.
-stop_gateway() {
-  local pf="$HOME_REAL/gateway.pid" pid d launcher=""
-  [ -f "$pf" ] || return 0
-  pid="$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$pf" 2&gt;/dev/null | head -n1)"
-  case "$pid" in ''|*[!0-9]*) return 0 ;; esac
-  kill -0 "$pid" 2&gt;/dev/null || return 0
-  for d in "$PERSIST/lib/hermes-agent" "$HOME_REAL/hermes-agent"; do
-    if [ -f "$d/.hermes/bin/hermes" ]; then launcher="$d/.hermes/bin/hermes"; break; fi
-  done
-  if [ -n "$launcher" ]; then
-    log "Stopping running Hermes gateway (pid $pid)..."
-    HERMES_HOME="$HOME_REAL" timeout 25 "$launcher" gateway stop --all --yes &gt;/dev/null 2&gt;&amp;1 || true
-  fi
-  if kill -0 "$pid" 2&gt;/dev/null; then
-    log "WARNING: gateway pid $pid still running after stop request; leaving process untouched."
-  fi
-}
-
-log "Removing Hermes Agent..."
-backup_config
-stop_gateway
-bash "$PLUGIN_DIR/rc.hermes-agent" stop || true
-if [ -L "$PERSIST" ]; then
-  persist_target="$(readlink -f "$PERSIST" 2&gt;/dev/null || true)"
-  case "$persist_target" in
-    /mnt/?*/?*) ;;
-    *) log "ERROR: refusing to delete unexpected persist symlink target: $persist_target"; exit 1 ;;
-  esac
-  if mountpoint -q "$persist_target" 2&gt;/dev/null; then
-    log "ERROR: persist target is a mountpoint: $persist_target"; exit 1
-  fi
-  if [ -d "$persist_target" ]; then
-    rm -rf -- "$persist_target" || log "WARNING: could not fully remove $persist_target"
-  fi
-  rm -f "$PERSIST"
-  rmdir "$(dirname "$persist_target")" 2&gt;/dev/null || true
-else
-  rm -rf "$PERSIST"
-fi
-if [ -f "$GO_FILE" ]; then
-  sed -i "\#${PLUGIN_DIR}/rc.hermes-agent start#d; /Hermes Agent - restore symlinks on boot/d" "$GO_FILE" 2&gt;/dev/null \
-    || log "WARNING: could not clean boot hook from $GO_FILE"
-fi
-rm -f "$PLUGIN_DIR/debug.log" "$PLUGIN_DIR/debug.log.old" "$PLUGIN_DIR/last_action.log" \
-      "$PLUGIN_DIR/action.status" "$PLUGIN_DIR/action.lock" "$PLUGIN_DIR/action.runner" \
-      "$PLUGIN_DIR/action.pid" "$PLUGIN_DIR/storage.conf" 2&gt;/dev/null || true
-rm -rf "$PLUGIN_DIR/config-backups" 2&gt;/dev/null || true
-log "Hermes Agent removed."
-</INLINE>
-</FILE>
-
-<!-- POST-INSTALL (also runs on every boot re-install): verify package, install
-     WebGUI, restore symlinks, register with Plugins tab, maintain go hook. -->
+<!-- POST-INSTALL: runs at plugin install and at every boot (rc.local plugin-install pass).
+     Cleans payload of older plugin versions and defers link restore until persist mounts. -->
 <FILE Run="/bin/bash">
 <INLINE>
 #!/bin/bash
-# POST-INSTALL: verify package, install WebGUI, restore links, register plugin,
-# ensure /boot/config/go boot hook. Runs on plugin install and on every boot.
-# It does NOT auto-run the multi-GB Hermes installer at boot; open
-# Settings -&gt; Utilities -&gt; Hermes Agent and click Install instead.
+# POST-INSTALL: runs when the plugin is installed and at every boot (rc.local runs
+# `plugin install` on each /boot/config/plugins/*.plg). This plugin is only a persistence
+# shim: it never installs, updates, configures or starts Hermes.
 set -u
-
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-TXZ="$PLUGIN_DIR/hermes-agent-0.20.3-x86_64-1.txz"
-MD5="$PLUGIN_DIR/hermes-agent-0.20.3-x86_64-1.md5"
 
-if [ ! -f "$TXZ" ] || [ ! -f "$MD5" ]; then
-  echo "ERROR: package or checksum missing ($TXZ / $MD5) - aborting"
-  exit 1
-fi
-SUM1="$(md5sum "$TXZ" | awk '{print $1}')"
-SUM2="$(awk '{print $1}' "$MD5")"
-if [ -z "$SUM1" ] || [ "$SUM1" != "$SUM2" ]; then
-  echo "ERROR: Package checksum mismatch - aborting"
-  rm -f "$TXZ" "$MD5"
-  exit 1
-fi
-if ! upgradepkg --install-new "$TXZ"; then
-  echo "ERROR: upgradepkg failed"
-  exit 1
+# Payload of earlier plugin versions (WebGUI page, installer/updater/uninstaller scripts,
+# package + checksum, misc files): not used anymore, remove so the plugin dir stays minimal.
+rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DIR"/uninstall-hermes.sh \
+      "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5 \
+      "$PLUGIN_DIR"/test_mask.php "$PLUGIN_DIR"/verify_remote.sh \
+      "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2&gt;/dev/null || true
+rm -rf /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
+
+# 0.20.x added a /boot/config/go boot hook; the rc.local plugin-install pass now runs this
+# script every boot, so drop that hook (idempotent; other lines untouched).
+if [ -f /boot/config/go ]; then
+  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2&gt;/dev/null || true
 fi
 
-# Remove stale versioned packages from the plugin directory.
-CUR_TXZ="$(basename "$TXZ")"
-CUR_MD5="$(basename "$MD5")"
-for f in "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5; do
-  [ -e "$f" ] || continue
-  b="$(basename "$f")"
-  [ "$b" = "$CUR_TXZ" ] || [ "$b" = "$CUR_MD5" ] || rm -f "$f"
+# Ramdisk leftovers this plugin no longer creates (only symlinks / its own wrapper/snippet).
+[ -L /usr/local/lib/hermes-agent ] &amp;&amp; rm -f /usr/local/lib/hermes-agent
+[ -L /usr/local/share/uv ] &amp;&amp; rm -f /usr/local/share/uv
+if [ -L /usr/local/bin/hermes-agent ]; then
+  rm -f /usr/local/bin/hermes-agent
+elif [ -f /usr/local/bin/hermes-agent ] &amp;&amp; grep -q 'hermes-agent-plugin wrapper' /usr/local/bin/hermes-agent 2&gt;/dev/null; then
+  rm -f /usr/local/bin/hermes-agent
+fi
+for n in hermes hermes-acp hermes-agent; do
+  [ -L "/root/.local/bin/$n" ] &amp;&amp; rm -f "/root/.local/bin/$n"
 done
+rm -f /etc/profile.d/hermes-agent.sh 2&gt;/dev/null || true
 
-chmod 755 /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
-chmod 644 /usr/local/emhttp/plugins/hermes-agent/* 2&gt;/dev/null || true
-
-bash "$PLUGIN_DIR/rc.hermes-agent" start --if-storage-ready || echo "hermes-agent: rc.hermes-agent start reported an error"
-
-# Register with the Plugins tab (ShowPlugins.php checks symlinks in /var/log/plugins).
-ln -sfn "/boot/config/plugins/hermes-agent.plg" "/var/log/plugins/hermes-agent.plg"
-
-# Idempotent boot hook: append only when absent; never rewrite/reorder /boot/config/go.
-GO="/boot/config/go"
-if [ -f "$GO" ] &amp;&amp; ! grep -Fq "$PLUGIN_DIR/rc.hermes-agent start" "$GO" 2&gt;/dev/null; then
-  {
-    printf '\n# Hermes Agent - restore symlinks on boot\n'
-    printf 'bash %s/rc.hermes-agent start\n' "$PLUGIN_DIR"
-  } &gt;&gt; "$GO" || echo "hermes-agent: WARNING could not append boot hook to $GO"
-fi
-
-if [ ! -d "$PLUGIN_DIR/persist/lib/hermes-agent" ] &amp;&amp; [ ! -d "$PLUGIN_DIR/persist/hermes-home/hermes-agent" ]; then
-  echo "hermes-agent: Hermes Agent is not installed yet."
-  echo " Open Settings -&gt; Utilities -&gt; Hermes Agent and click 'Install Hermes Agent'."
-fi
-echo ""
-echo "-----------------------------------------------------------"
-echo " hermes-agent plugin installed successfully."
-echo " Go to Settings -&gt; Utilities -&gt; Hermes Agent."
-echo "-----------------------------------------------------------"
+# Register with the Plugins tab, then restore links (deferred at boot until persist mounts).
+ln -sfn /boot/config/plugins/hermes-agent.plg /var/log/plugins/hermes-agent.plg 2&gt;/dev/null || true
+bash "$PLUGIN_DIR/rc.hermes-agent" start --background-if-needed || true
+exit 0
 </INLINE>
 </FILE>
 
-<!-- REMOVE -->
+<!-- REMOVE: drop the shim; Hermes data in persist is left untouched -->
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
 #!/bin/bash
-# REMOVE hook: uninstall persistent install (with small config backup) and WebGUI files.
+# REMOVE: drop the shim (links, boot-hook remnants, legacy files). Hermes itself and its
+# data in persist are deliberately left untouched; delete the persist directory yourself
+# to remove the installation.
+set -u
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-if [ -f "$PLUGIN_DIR/uninstall-hermes.sh" ]; then
-  bash "$PLUGIN_DIR/uninstall-hermes.sh"
+
+bash "$PLUGIN_DIR/rc.hermes-agent" stop 2&gt;/dev/null || true
+if [ -f /boot/config/go ]; then
+  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2&gt;/dev/null || true
 fi
-removepkg "/boot/config/plugins/hermes-agent/hermes-agent-0.20.3-x86_64-1.txz" 2&gt;/dev/null || true
-rm -rf "/usr/local/emhttp/plugins/hermes-agent"
-rm -f /boot/config/plugins/hermes-agent/hermes-agent-*.txz \
-      /boot/config/plugins/hermes-agent/hermes-agent-*.md5
-echo "hermes-agent: removed."
+rm -rf /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
+rm -f /etc/profile.d/hermes-agent.sh 2&gt;/dev/null || true
+[ -L /usr/local/lib/hermes-agent ] &amp;&amp; rm -f /usr/local/lib/hermes-agent
+[ -L /usr/local/share/uv ] &amp;&amp; rm -f /usr/local/share/uv
+[ -L /usr/local/bin/hermes-agent ] &amp;&amp; rm -f /usr/local/bin/hermes-agent
+echo "hermes-agent: plugin removed. Hermes and its data remain in $PLUGIN_DIR/persist (delete that directory to remove Hermes too)."
 </INLINE>
 </FILE>
 
