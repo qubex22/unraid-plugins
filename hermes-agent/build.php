@@ -9,18 +9,24 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.21.0';
+$version = $argv[1] ?? '0.21.1';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
 }
 
 function fail_build($msg) { fwrite(STDERR, "build: $msg\n"); exit(1); }
-function xml_escape_script($path, $version) {
+function script_body($path, $version) {
     if (!is_file($path)) fail_build("missing script: $path");
-    $src = file_get_contents($path);
-    $src = str_replace('@@VERSION@@', $version, $src);
-    return htmlspecialchars($src, ENT_XML1 | ENT_NOQUOTES, 'UTF-8');
+    return str_replace('@@VERSION@@', $version, file_get_contents($path));
+}
+function xml_escape_script($path, $version) {
+    return htmlspecialchars(script_body($path, $version), ENT_XML1 | ENT_NOQUOTES, 'UTF-8');
+}
+function script_md5($path, $version) {
+    // plugin-manager compares md5_file(existing) with this MD5 attribute, then rewrites the
+    // file from INLINE as trim(INLINE).PHP_EOL (see /usr/local/sbin/plugin) - match that.
+    return md5(trim(script_body($path, $version)) . PHP_EOL);
 }
 
 $scripts = [
@@ -30,12 +36,18 @@ $scripts = [
     'remove'  => 'remove-hook.sh',
 ];
 $escaped = [];
+$md5s = [];
 foreach ($scripts as $key => $file) {
     $escaped[$key] = xml_escape_script("$root/scripts/$file", $version);
+    $md5s[$key] = script_md5("$root/scripts/$file", $version);
 }
 
 $changes = <<<'CHANGES'
 ###@@VERSION@@
+- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh now carry MD5 attributes so the
+  Unraid plugin manager replaces existing copies on update (it skips existing files
+  otherwise). Cleanup also removes the old nested hermes-agent.plg and *.bak leftovers.
+###0.21.0
 - Slim to a persistence shim: no WebGUI page/actions, no installer, no updater, no
   uninstaller. Hermes is installed and updated natively (`install.sh`, `hermes update`);
   Hermes updates need no plugin update.
@@ -84,14 +96,14 @@ $template = <<<'PLG'
 </CHANGES>
 
 <!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes) -->
-<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755">
+<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755" MD5="@@RC_MD5@@">
 <INLINE>
 @@RC@@
 </INLINE>
 </FILE>
 
 <!-- Optional external persist storage mount helper -->
-<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644">
+<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644" MD5="@@STORAGE_MD5@@">
 <INLINE>
 @@STORAGE@@
 </INLINE>
@@ -118,6 +130,8 @@ PLG;
 $repl = [
     '@@VERSION@@' => $version,
     '@@CHANGES@@' => $changes,
+    '@@RC_MD5@@'  => $md5s['rc'],
+    '@@STORAGE_MD5@@' => $md5s['storage'],
     '@@RC@@'      => trim($escaped['rc'], "\n"),
     '@@STORAGE@@' => trim($escaped['storage'], "\n"),
     '@@POST@@'    => trim($escaped['post'], "\n"),

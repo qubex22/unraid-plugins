@@ -10,6 +10,7 @@ PLUGIN_DIR="/boot/config/plugins/hermes-agent"
 rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DIR"/uninstall-hermes.sh \
       "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5 \
       "$PLUGIN_DIR"/test_mask.php "$PLUGIN_DIR"/verify_remote.sh \
+      "$PLUGIN_DIR"/hermes-agent.plg "$PLUGIN_DIR"/hermes-agent-*.bak \
       "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2>/dev/null || true
 rm -rf /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
 

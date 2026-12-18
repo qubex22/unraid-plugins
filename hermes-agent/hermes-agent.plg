@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.21.0">
+<!ENTITY version   "0.21.1">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -14,6 +14,10 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" min="6.10.0" support="https://github.com/qubex22/unraid-plugins/issues">
 
 <CHANGES>
+###0.21.1
+- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh now carry MD5 attributes so the
+  Unraid plugin manager replaces existing copies on update (it skips existing files
+  otherwise). Cleanup also removes the old nested hermes-agent.plg and *.bak leftovers.
 ###0.21.0
 - Slim to a persistence shim: no WebGUI page/actions, no installer, no updater, no
   uninstaller. Hermes is installed and updated natively (`install.sh`, `hermes update`);
@@ -42,7 +46,7 @@
 </CHANGES>
 
 <!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes) -->
-<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755">
+<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755" MD5="69a4cf152ae9b9899a9e3d3161b4f38f">
 <INLINE>
 #!/bin/bash
 # rc.hermes-agent — minimal boot-time link restore for a native Hermes Agent install on Unraid.
@@ -227,7 +231,7 @@ exit $?
 </FILE>
 
 <!-- Optional external persist storage mount helper -->
-<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644">
+<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644" MD5="988c0df07a8b781b5137de8528d439cc">
 <INLINE>
 #!/bin/bash
 # hermes-storage.sh — optional external persist storage helper for the plugin.
@@ -344,6 +348,7 @@ PLUGIN_DIR="/boot/config/plugins/hermes-agent"
 rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DIR"/uninstall-hermes.sh \
       "$PLUGIN_DIR"/hermes-agent-*.txz "$PLUGIN_DIR"/hermes-agent-*.md5 \
       "$PLUGIN_DIR"/test_mask.php "$PLUGIN_DIR"/verify_remote.sh \
+      "$PLUGIN_DIR"/hermes-agent.plg "$PLUGIN_DIR"/hermes-agent-*.bak \
       "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2&gt;/dev/null || true
 rm -rf /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
 
