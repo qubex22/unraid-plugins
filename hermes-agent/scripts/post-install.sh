@@ -4,6 +4,20 @@
 # shim: it never installs, updates, configures or starts Hermes.
 set -u
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
+HA_VERSION="@@VERSION@@"
+
+# The plugin manager does not replace existing same-path FILE entries on upgrade, so this
+# version's scripts arrive under versioned names; refresh the stable copies used everywhere.
+for pair in "rc.hermes-agent-$HA_VERSION:rc.hermes-agent" "hermes-storage-$HA_VERSION.sh:hermes-storage.sh"; do
+  src="$PLUGIN_DIR/${pair%%:*}"; dst="$PLUGIN_DIR/${pair##*:}"
+  if [ -f "$src" ] && ! cmp -s "$src" "$dst" 2>/dev/null; then cp -f "$src" "$dst" && chmod 0755 "$dst"; fi
+done
+for f in "$PLUGIN_DIR"/rc.hermes-agent-* "$PLUGIN_DIR"/hermes-storage-*.sh; do
+  case "$f" in
+    *-"$HA_VERSION"|*"-$HA_VERSION.sh") ;;
+    *) [ -f "$f" ] && rm -f "$f" ;;
+  esac
+done
 
 # Payload of earlier plugin versions (WebGUI page, installer/updater/uninstaller scripts,
 # package + checksum, misc files): not used anymore, remove so the plugin dir stays minimal.

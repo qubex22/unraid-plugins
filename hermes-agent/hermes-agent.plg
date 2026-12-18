@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.21.1">
+<!ENTITY version   "0.21.2">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -14,10 +14,16 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" min="6.10.0" support="https://github.com/qubex22/unraid-plugins/issues">
 
 <CHANGES>
+###0.21.2
+- Fix: FILE entries are shipped under versioned names (rc.hermes-agent-X.Y.Z,
+  hermes-storage-X.Y.Z.sh) and POST-INSTALL refreshes the stable copies
+  (rc.hermes-agent, hermes-storage.sh) from them. The Unraid plugin manager never replaces
+  an existing same-path FILE: its MD5 branch tests `$file->MD5` (child element) instead of
+  the MD5 attribute, so for boot-persistent files an upgraded content was silently skipped.
+- POST-INSTALL also drops older versioned copies each boot.
 ###0.21.1
-- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh now carry MD5 attributes so the
-  Unraid plugin manager replaces existing copies on update (it skips existing files
-  otherwise). Cleanup also removes the old nested hermes-agent.plg and *.bak leftovers.
+- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh carry MD5 attributes (ineffective
+  as it turned out - see 0.21.2). Cleanup removes old nested hermes-agent.plg and *.bak.
 ###0.21.0
 - Slim to a persistence shim: no WebGUI page/actions, no installer, no updater, no
   uninstaller. Hermes is installed and updated natively (`install.sh`, `hermes update`);
@@ -45,8 +51,10 @@
 - Initial release: persistent Hermes Agent for Unraid on /boot.
 </CHANGES>
 
-<!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes) -->
-<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755" MD5="69a4cf152ae9b9899a9e3d3161b4f38f">
+<!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes).
+     Versioned Name: the Unraid plugin manager never overwrites an existing same-path FILE
+     (its MD5-attribute branch is broken), so POST-INSTALL copies this to rc.hermes-agent. -->
+<FILE Name="&plgPATH;/rc.hermes-agent-0.21.2" Mode="0755">
 <INLINE>
 #!/bin/bash
 # rc.hermes-agent — minimal boot-time link restore for a native Hermes Agent install on Unraid.
@@ -230,8 +238,8 @@ exit $?
 </INLINE>
 </FILE>
 
-<!-- Optional external persist storage mount helper -->
-<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644" MD5="988c0df07a8b781b5137de8528d439cc">
+<!-- Optional external persist storage mount helper (copied to hermes-storage.sh by POST-INSTALL) -->
+<FILE Name="&plgPATH;/hermes-storage-0.21.2.sh" Mode="0644">
 <INLINE>
 #!/bin/bash
 # hermes-storage.sh — optional external persist storage helper for the plugin.
@@ -342,6 +350,20 @@ hermes_prepare_persist() {
 # shim: it never installs, updates, configures or starts Hermes.
 set -u
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
+HA_VERSION="0.21.2"
+
+# The plugin manager does not replace existing same-path FILE entries on upgrade, so this
+# version's scripts arrive under versioned names; refresh the stable copies used everywhere.
+for pair in "rc.hermes-agent-$HA_VERSION:rc.hermes-agent" "hermes-storage-$HA_VERSION.sh:hermes-storage.sh"; do
+  src="$PLUGIN_DIR/${pair%%:*}"; dst="$PLUGIN_DIR/${pair##*:}"
+  if [ -f "$src" ] &amp;&amp; ! cmp -s "$src" "$dst" 2&gt;/dev/null; then cp -f "$src" "$dst" &amp;&amp; chmod 0755 "$dst"; fi
+done
+for f in "$PLUGIN_DIR"/rc.hermes-agent-* "$PLUGIN_DIR"/hermes-storage-*.sh; do
+  case "$f" in
+    *-"$HA_VERSION"|*"-$HA_VERSION.sh") ;;
+    *) [ -f "$f" ] &amp;&amp; rm -f "$f" ;;
+  esac
+done
 
 # Payload of earlier plugin versions (WebGUI page, installer/updater/uninstaller scripts,
 # package + checksum, misc files): not used anymore, remove so the plugin dir stays minimal.

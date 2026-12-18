@@ -9,7 +9,7 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.21.1';
+$version = $argv[1] ?? '0.21.2';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
@@ -23,11 +23,6 @@ function script_body($path, $version) {
 function xml_escape_script($path, $version) {
     return htmlspecialchars(script_body($path, $version), ENT_XML1 | ENT_NOQUOTES, 'UTF-8');
 }
-function script_md5($path, $version) {
-    // plugin-manager compares md5_file(existing) with this MD5 attribute, then rewrites the
-    // file from INLINE as trim(INLINE).PHP_EOL (see /usr/local/sbin/plugin) - match that.
-    return md5(trim(script_body($path, $version)) . PHP_EOL);
-}
 
 $scripts = [
     'rc'      => 'rc.hermes-agent',
@@ -36,17 +31,21 @@ $scripts = [
     'remove'  => 'remove-hook.sh',
 ];
 $escaped = [];
-$md5s = [];
 foreach ($scripts as $key => $file) {
     $escaped[$key] = xml_escape_script("$root/scripts/$file", $version);
-    $md5s[$key] = script_md5("$root/scripts/$file", $version);
 }
 
 $changes = <<<'CHANGES'
 ###@@VERSION@@
-- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh now carry MD5 attributes so the
-  Unraid plugin manager replaces existing copies on update (it skips existing files
-  otherwise). Cleanup also removes the old nested hermes-agent.plg and *.bak leftovers.
+- Fix: FILE entries are shipped under versioned names (rc.hermes-agent-X.Y.Z,
+  hermes-storage-X.Y.Z.sh) and POST-INSTALL refreshes the stable copies
+  (rc.hermes-agent, hermes-storage.sh) from them. The Unraid plugin manager never replaces
+  an existing same-path FILE: its MD5 branch tests `$file->MD5` (child element) instead of
+  the MD5 attribute, so for boot-persistent files an upgraded content was silently skipped.
+- POST-INSTALL also drops older versioned copies each boot.
+###0.21.1
+- Fix: FILE entries for rc.hermes-agent / hermes-storage.sh carry MD5 attributes (ineffective
+  as it turned out - see 0.21.2). Cleanup removes old nested hermes-agent.plg and *.bak.
 ###0.21.0
 - Slim to a persistence shim: no WebGUI page/actions, no installer, no updater, no
   uninstaller. Hermes is installed and updated natively (`install.sh`, `hermes update`);
@@ -95,15 +94,17 @@ $template = <<<'PLG'
 @@CHANGES@@
 </CHANGES>
 
-<!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes) -->
-<FILE Name="&plgPATH;/rc.hermes-agent" Mode="0755" MD5="@@RC_MD5@@">
+<!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes).
+     Versioned Name: the Unraid plugin manager never overwrites an existing same-path FILE
+     (its MD5-attribute branch is broken), so POST-INSTALL copies this to rc.hermes-agent. -->
+<FILE Name="&plgPATH;/rc.hermes-agent-@@VERSION@@" Mode="0755">
 <INLINE>
 @@RC@@
 </INLINE>
 </FILE>
 
-<!-- Optional external persist storage mount helper -->
-<FILE Name="&plgPATH;/hermes-storage.sh" Mode="0644" MD5="@@STORAGE_MD5@@">
+<!-- Optional external persist storage mount helper (copied to hermes-storage.sh by POST-INSTALL) -->
+<FILE Name="&plgPATH;/hermes-storage-@@VERSION@@.sh" Mode="0644">
 <INLINE>
 @@STORAGE@@
 </INLINE>
@@ -130,8 +131,6 @@ PLG;
 $repl = [
     '@@VERSION@@' => $version,
     '@@CHANGES@@' => $changes,
-    '@@RC_MD5@@'  => $md5s['rc'],
-    '@@STORAGE_MD5@@' => $md5s['storage'],
     '@@RC@@'      => trim($escaped['rc'], "\n"),
     '@@STORAGE@@' => trim($escaped['storage'], "\n"),
     '@@POST@@'    => trim($escaped['post'], "\n"),
