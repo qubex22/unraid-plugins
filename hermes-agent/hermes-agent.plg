@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "hermes-agent">
 <!ENTITY author    "community">
-<!ENTITY version   "0.21.2">
+<!ENTITY version   "0.21.3">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent/hermes-agent.plg">
 <!ENTITY pkgURL    "https://raw.githubusercontent.com/qubex22/unraid-plugins/refs/heads/main/hermes-agent">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
@@ -14,6 +14,11 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&pluginURL;" min="6.10.0" support="https://github.com/qubex22/unraid-plugins/issues">
 
 <CHANGES>
+###0.21.3
+- Fix: restore the single /boot/config/go boot-hook line. rc.local runs `plugin install` on
+  each /boot/config/plugins/*.plg at boot, but an already-installed plg is a no-op
+  (plugin: not re-installing same plugin) so POST-INSTALL never runs at boot - the boot
+  restore must come from the go hook (0.21.0-0.21.2 wrongly removed it).
 ###0.21.2
 - Fix: FILE entries are shipped under versioned names (rc.hermes-agent-X.Y.Z,
   hermes-storage-X.Y.Z.sh) and POST-INSTALL refreshes the stable copies
@@ -54,7 +59,7 @@
 <!-- Boot-time link restore (symlinks only; never installs/updates/starts Hermes).
      Versioned Name: the Unraid plugin manager never overwrites an existing same-path FILE
      (its MD5-attribute branch is broken), so POST-INSTALL copies this to rc.hermes-agent. -->
-<FILE Name="&plgPATH;/rc.hermes-agent-0.21.2" Mode="0755">
+<FILE Name="&plgPATH;/rc.hermes-agent-0.21.3" Mode="0755">
 <INLINE>
 #!/bin/bash
 # rc.hermes-agent — minimal boot-time link restore for a native Hermes Agent install on Unraid.
@@ -180,8 +185,9 @@ start() {
   link_now
 }
 
-# At boot, POST-INSTALL runs from rc.local before the array (and any pool holding persist) is
-# mounted. Wait in the background for the storage, then link.
+# POST-INSTALL and the /boot/config/go boot hook can run before the array (and any pool
+# holding persist) is mounted; --background-if-needed waits in the background for the
+# storage, then links.
 wait_bg() {
   local i
   for i in $(seq 1 1800); do
@@ -239,7 +245,7 @@ exit $?
 </FILE>
 
 <!-- Optional external persist storage mount helper (copied to hermes-storage.sh by POST-INSTALL) -->
-<FILE Name="&plgPATH;/hermes-storage-0.21.2.sh" Mode="0644">
+<FILE Name="&plgPATH;/hermes-storage-0.21.3.sh" Mode="0644">
 <INLINE>
 #!/bin/bash
 # hermes-storage.sh — optional external persist storage helper for the plugin.
@@ -350,7 +356,7 @@ hermes_prepare_persist() {
 # shim: it never installs, updates, configures or starts Hermes.
 set -u
 PLUGIN_DIR="/boot/config/plugins/hermes-agent"
-HA_VERSION="0.21.2"
+HA_VERSION="0.21.3"
 
 # The plugin manager does not replace existing same-path FILE entries on upgrade, so this
 # version's scripts arrive under versioned names; refresh the stable copies used everywhere.
@@ -374,10 +380,12 @@ rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DI
       "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2&gt;/dev/null || true
 rm -rf /usr/local/emhttp/plugins/hermes-agent 2&gt;/dev/null || true
 
-# 0.20.x added a /boot/config/go boot hook; the rc.local plugin-install pass now runs this
-# script every boot, so drop that hook (idempotent; other lines untouched).
-if [ -f /boot/config/go ]; then
-  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2&gt;/dev/null || true
+# Boot restore hook. rc.local calls `plugin install` on each /boot/config/plugins/*.plg at
+# boot, but for an already-installed plg that is a no-op ("not re-installing same plugin"),
+# so POST-INSTALL does NOT run at boot. One line in /boot/config/go (run after emhttpd
+# starts) invokes the link restore; added idempotently here and removed by REMOVE.
+if [ -f /boot/config/go ] &amp;&amp; ! grep -q 'hermes-agent/rc.hermes-agent start' /boot/config/go; then
+  printf '\n# Hermes Agent - restore symlinks on boot\nbash /boot/config/plugins/hermes-agent/rc.hermes-agent start\n' &gt;&gt; /boot/config/go 2&gt;/dev/null || true
 fi
 
 # Ramdisk leftovers this plugin no longer creates (only symlinks / its own wrapper/snippet).

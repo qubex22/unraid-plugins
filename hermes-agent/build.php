@@ -9,7 +9,7 @@
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = __DIR__;
-$version = $argv[1] ?? '0.21.2';
+$version = $argv[1] ?? '0.21.3';
 if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) {
     fwrite(STDERR, "usage: php build.php [x.y.z]\n");
     exit(1);
@@ -37,6 +37,11 @@ foreach ($scripts as $key => $file) {
 
 $changes = <<<'CHANGES'
 ###@@VERSION@@
+- Fix: restore the single /boot/config/go boot-hook line. rc.local runs `plugin install` on
+  each /boot/config/plugins/*.plg at boot, but an already-installed plg is a no-op
+  (plugin: not re-installing same plugin) so POST-INSTALL never runs at boot - the boot
+  restore must come from the go hook (0.21.0-0.21.2 wrongly removed it).
+###0.21.2
 - Fix: FILE entries are shipped under versioned names (rc.hermes-agent-X.Y.Z,
   hermes-storage-X.Y.Z.sh) and POST-INSTALL refreshes the stable copies
   (rc.hermes-agent, hermes-storage.sh) from them. The Unraid plugin manager never replaces

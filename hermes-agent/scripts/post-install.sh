@@ -28,10 +28,12 @@ rm -f "$PLUGIN_DIR"/install-hermes.sh "$PLUGIN_DIR"/update-hermes.sh "$PLUGIN_DI
       "$PLUGIN_DIR"/action.status "$PLUGIN_DIR"/last_action.log "$PLUGIN_DIR"/debug.log 2>/dev/null || true
 rm -rf /usr/local/emhttp/plugins/hermes-agent 2>/dev/null || true
 
-# 0.20.x added a /boot/config/go boot hook; the rc.local plugin-install pass now runs this
-# script every boot, so drop that hook (idempotent; other lines untouched).
-if [ -f /boot/config/go ]; then
-  sed -i '\#/boot/config/plugins/hermes-agent/rc.hermes-agent start#d; /^# Hermes Agent - restore symlinks on boot$/d' /boot/config/go 2>/dev/null || true
+# Boot restore hook. rc.local calls `plugin install` on each /boot/config/plugins/*.plg at
+# boot, but for an already-installed plg that is a no-op ("not re-installing same plugin"),
+# so POST-INSTALL does NOT run at boot. One line in /boot/config/go (run after emhttpd
+# starts) invokes the link restore; added idempotently here and removed by REMOVE.
+if [ -f /boot/config/go ] && ! grep -q 'hermes-agent/rc.hermes-agent start' /boot/config/go; then
+  printf '\n# Hermes Agent - restore symlinks on boot\nbash /boot/config/plugins/hermes-agent/rc.hermes-agent start\n' >> /boot/config/go 2>/dev/null || true
 fi
 
 # Ramdisk leftovers this plugin no longer creates (only symlinks / its own wrapper/snippet).

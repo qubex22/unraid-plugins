@@ -122,8 +122,9 @@ start() {
   link_now
 }
 
-# At boot, POST-INSTALL runs from rc.local before the array (and any pool holding persist) is
-# mounted. Wait in the background for the storage, then link.
+# POST-INSTALL and the /boot/config/go boot hook can run before the array (and any pool
+# holding persist) is mounted; --background-if-needed waits in the background for the
+# storage, then links.
 wait_bg() {
   local i
   for i in $(seq 1 1800); do
